@@ -25,7 +25,7 @@ ESTIMATED_BURN_RATE_PER_HOUR: dict[str, float] = {
     "H100": 25.50,
 }
 
-ModelId = Literal["pixal3d", "trellis2"]
+ModelId = Literal["pixal3d", "pixal3d_multiview", "trellis2"]
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ CHECKPOINT_MANIFEST: tuple[CheckpointSpec, ...] = (
         size_bytes=1_095_844_024,
         sha256="de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4",
         license_name="MIT",
-        required_for=("pixal3d", "trellis2"),
+        required_for=("pixal3d", "pixal3d_multiview", "trellis2"),
     ),
     CheckpointSpec(
         key="texture_vae_bf16",
@@ -75,7 +75,7 @@ CHECKPOINT_MANIFEST: tuple[CheckpointSpec, ...] = (
         size_bytes=948_461_364,
         sha256="714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e",
         license_name="MIT",
-        required_for=("pixal3d", "trellis2"),
+        required_for=("pixal3d", "pixal3d_multiview", "trellis2"),
     ),
     CheckpointSpec(
         key="pixal3d_bf16",
@@ -86,7 +86,18 @@ CHECKPOINT_MANIFEST: tuple[CheckpointSpec, ...] = (
         size_bytes=10_999_317_704,
         sha256="5f3cd67b7ff9104d810754bcd89e47a6c2393e41f8c0a808d0dead37802d85fe",
         license_name="MIT",
-        required_for=("pixal3d",),
+        required_for=("pixal3d", "pixal3d_multiview"),
+    ),
+    CheckpointSpec(
+        key="pixal3d_multiview_bf16",
+        repo_id="Comfy-Org/Pixal3D",
+        repo_filename="diffusion_models/pixal3d_multiview_bf16.safetensors",
+        comfy_subdir="diffusion_models",
+        local_filename="pixal3d_multiview_bf16.safetensors",
+        size_bytes=10_999_317_704,
+        sha256="302d00adb453f089c87ea083ebde2c9087bc259170d17910136ad1d8231f49a3",
+        license_name="MIT",
+        required_for=("pixal3d_multiview",),
     ),
     CheckpointSpec(
         key="dino_v3_L_naf_fp32",
@@ -97,7 +108,7 @@ CHECKPOINT_MANIFEST: tuple[CheckpointSpec, ...] = (
         size_bytes=1_215_214_176,
         sha256="4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f",
         license_name="DINOv3 License + Apache-2.0 (NAF)",
-        required_for=("pixal3d",),
+        required_for=("pixal3d", "pixal3d_multiview"),
     ),
     CheckpointSpec(
         key="moge_2_vitl_normal_fp16",
@@ -108,7 +119,7 @@ CHECKPOINT_MANIFEST: tuple[CheckpointSpec, ...] = (
         size_bytes=661_859_924,
         sha256="cb1a692d03235671e959e81360d7b4d9f44aefadb1f852d6ca6aa17799d5e31f",
         license_name="MIT",
-        required_for=("pixal3d",),
+        required_for=("pixal3d", "pixal3d_multiview"),
     ),
     CheckpointSpec(
         key="trellis_2_bf16",
@@ -122,6 +133,50 @@ CHECKPOINT_MANIFEST: tuple[CheckpointSpec, ...] = (
         required_for=("trellis2",),
     ),
     CheckpointSpec(
+        key="dino_v3_vit_h_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="clip_vision/dino_v3_vit_h_bf16.safetensors",
+        comfy_subdir="clip_vision",
+        local_filename="dino_v3_vit_h_bf16.safetensors",
+        size_bytes=1_681_247_696,
+        sha256="a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53",
+        license_name="DINOv3 License",
+        required_for=("direct3d_v3_refine",),
+    ),
+    CheckpointSpec(
+        key="direct3d_v3_1_1_512_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="diffusion_models/direct3d_v3_1.1_512_bf16.safetensors",
+        comfy_subdir="diffusion_models",
+        local_filename="direct3d_v3_1.1_512_bf16.safetensors",
+        size_bytes=3_041_896_250,
+        sha256="3a68b77e940f4a682e91f7ae588cfd82e51d9fcd9311c81bac0a5dffe4f185d4",
+        license_name="MIT",
+        required_for=("direct3d_v3_refine",),
+    ),
+    CheckpointSpec(
+        key="direct3d_v3_1_1_1024_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="diffusion_models/direct3d_v3_1.1_1024_bf16.safetensors",
+        comfy_subdir="diffusion_models",
+        local_filename="direct3d_v3_1.1_1024_bf16.safetensors",
+        size_bytes=3_041_896_250,
+        sha256="be7c985be1f7634f482ed81cc832bc8cba8efd734e5c450b5804cbfe835c142f",
+        license_name="MIT",
+        required_for=("direct3d_v3_refine",),
+    ),
+    CheckpointSpec(
+        key="direct3d_v3_1_1_1536_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="diffusion_models/direct3d_v3_1.1_1536_bf16.safetensors",
+        comfy_subdir="diffusion_models",
+        local_filename="direct3d_v3_1.1_1536_bf16.safetensors",
+        size_bytes=3_041_896_250,
+        sha256="5219c9d9f03b9212246c7683da1ea77cb679d340fc9f152329c42b698baae094",
+        license_name="MIT",
+        required_for=("direct3d_v3_refine",),
+    ),
+    CheckpointSpec(
         key="dino_v3_vit_l",
         repo_id="Comfy-Org/TRELLIS.2",
         repo_filename="clip_vision/dino_v3_vit_l.safetensors",
@@ -131,6 +186,50 @@ CHECKPOINT_MANIFEST: tuple[CheckpointSpec, ...] = (
         sha256="5cb785e458de7c460579082418af81f5c62380c181599344bdc60898c63468ee",
         license_name="DINOv3 License",
         required_for=("trellis2",),
+    ),
+    CheckpointSpec(
+        key="dino_v3_vit_h_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="clip_vision/dino_v3_vit_h_bf16.safetensors",
+        comfy_subdir="clip_vision",
+        local_filename="dino_v3_vit_h_bf16.safetensors",
+        size_bytes=1_681_247_696,
+        sha256="a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53",
+        license_name="DINOv3 License",
+        required_for=("direct3d_v3_refine",),
+    ),
+    CheckpointSpec(
+        key="direct3d_v3_1_1_512_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="diffusion_models/direct3d_v3_1.1_512_bf16.safetensors",
+        comfy_subdir="diffusion_models",
+        local_filename="direct3d_v3_1.1_512_bf16.safetensors",
+        size_bytes=3_041_896_250,
+        sha256="3a68b77e940f4a682e91f7ae588cfd82e51d9fcd9311c81bac0a5dffe4f185d4",
+        license_name="MIT",
+        required_for=("direct3d_v3_refine",),
+    ),
+    CheckpointSpec(
+        key="direct3d_v3_1_1_1024_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="diffusion_models/direct3d_v3_1.1_1024_bf16.safetensors",
+        comfy_subdir="diffusion_models",
+        local_filename="direct3d_v3_1.1_1024_bf16.safetensors",
+        size_bytes=3_041_896_250,
+        sha256="be7c985be1f7634f482ed81cc832bc8cba8efd734e5c450b5804cbfe835c142f",
+        license_name="MIT",
+        required_for=("direct3d_v3_refine",),
+    ),
+    CheckpointSpec(
+        key="direct3d_v3_1_1_1536_bf16",
+        repo_id="Comfy-Org/Direct3D-v3",
+        repo_filename="diffusion_models/direct3d_v3_1.1_1536_bf16.safetensors",
+        comfy_subdir="diffusion_models",
+        local_filename="direct3d_v3_1.1_1536_bf16.safetensors",
+        size_bytes=3_041_896_250,
+        sha256="5219c9d9f03b9212246c7683da1ea77cb679d340fc9f152329c42b698baae094",
+        license_name="MIT",
+        required_for=("direct3d_v3_refine",),
     ),
 )
 
@@ -192,8 +291,14 @@ class StudioPaths:
         return paths
 
 
-def checkpoints_for_model(model: ModelId) -> list[CheckpointSpec]:
+def checkpoints_for_model(model: ModelId, *, include_direct3d_refine: bool = False) -> list[CheckpointSpec]:
     specs = [s for s in CHECKPOINT_MANIFEST if model in s.required_for]
+    if include_direct3d_refine:
+        seen = {s.key for s in specs}
+        for s in CHECKPOINT_MANIFEST:
+            if "direct3d_v3_refine" in s.required_for and s.key not in seen:
+                specs.append(s)
+                seen.add(s.key)
     for s in specs:
         low = s.local_filename.lower()
         if any(pat in low for pat in FORBIDDEN_QUANTIZED_PATTERNS):

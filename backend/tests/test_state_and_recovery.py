@@ -502,3 +502,77 @@ async def test_manager_persists_prompt_id_mapping_and_retries_without_session_re
     assert mgr.db.get_job_by_remote_prompt_id(second_prompt_id)["id"] == job["id"]
     assert fake_cli.create_calls == 0
     assert fake_cli.start_job_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_elapsed_time_resets_on_requeue_and_health_probe_debounces(tmp_path: Path) -> None:
+    import time
+
+    paths = StudioPaths.from_env(tmp_path / "data")
+    worker_dir = Path(__file__).resolve().parent.parent / "worker_payload"
+    fake_cli = _PromptMappingFakeColabCLI(paths)
+    mgr = StudioManager(paths, worker_dir, cli=fake_cli)
+    await mgr.reconcile_on_startup()
+
+    rgba = np.zeros((64, 64, 4), dtype=np.uint8)
+    rgba[16:48, 16:48] = [200, 120, 60, 255]
+    buf = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG")
+
+    job = await mgr.upload_and_prepare_cutout(
+        filename="elapsed_test.png",
+        file_bytes=buf.getvalue(),
+        model="pixal3d",
+        bg_mode="auto",
+        params={"resolution": 1536, "texture_size": 4096, "max_num_tokens": 49152, "target_faces": 1_000_000},
+    )
+    for _ in range(30):
+        cur = mgr.db.get_job(job["id"])
+        if cur and cur["status"] == "AWAITING_CUTOUT_APPROVAL":
+            break
+        await asyncio.sleep(0.05)
+
+    # Simulate a stale started_at from 6 hours ago on a failed attempt
+    stale_started = time.time() - 21600.0
+    mgr.db.update_job(job["id"], status="FAILED", started_at=stale_started)
+
+    requeued = mgr.approve_cutout_and_enqueue(job["id"])
+    assert requeued["started_at"] is None
+
+    fake_cli.fail_first_attempt = False
+    await mgr.start()
+    try:
+        for _ in range(80):
+            done_job = mgr.db.get_job(job["id"])
+            if done_job and done_job["status"] == "COMPLETED":
+                break
+            await asyncio.sleep(0.05)
+    finally:
+        await mgr.shutdown()
+
+    done_job = mgr.db.get_job(job["id"])
+    assert done_job is not None and done_job["status"] == "COMPLETED"
+    assert done_job["metrics"]["total_elapsed_seconds"] < 60.0
+
+    # Health probe debounce: 1 transient failure keeps HEALTHY, 2 consecutive failures mark DEGRADED
+    mgr.db.update_runtime(status="ACTIVE_IDLE", worker_health="HEALTHY")
+    mgr._consecutive_health_failures = 0
+
+    async def _fail_exec(session_name: str, code: str, *, timeout: float = 25.0) -> str:
+        raise ColabCLIError("transient timeout")
+
+    fake_cli.exec_python = _fail_exec  # type: ignore[method-assign]
+    await mgr._poll_remote_worker_health()
+    assert mgr.db.get_runtime()["worker_health"] == "HEALTHY"
+
+    await mgr._poll_remote_worker_health()
+    rt_deg = mgr.db.get_runtime()
+    assert rt_deg["worker_health"] == "DEGRADED"
+    assert "transient timeout" in (rt_deg["status_detail"] or "")
+
+    async def _ok_exec(session_name: str, code: str, *, timeout: float = 25.0) -> str:
+        return '__OM_RUNNER__:{"comfy_healthy": true, "hardware": {"gpu_name": "NVIDIA L4"}}\n'
+
+    fake_cli.exec_python = _ok_exec  # type: ignore[method-assign]
+    await mgr._poll_remote_worker_health()
+    assert mgr.db.get_runtime()["worker_health"] == "HEALTHY"
