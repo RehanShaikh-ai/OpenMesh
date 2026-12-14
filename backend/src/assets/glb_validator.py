@@ -45,6 +45,8 @@ class PBRTextureInfo:
     height: int
     mime_type: str
     byte_length: int
+    mode: str = "RGB"
+    has_alpha: bool = False
 
 
 @dataclass
@@ -65,6 +67,9 @@ class ValidatedGLBReport:
     max_texture_height: int
     min_texture_width: int
     min_texture_height: int
+    alpha_mode: str = "OPAQUE"
+    has_alpha_texture: bool = False
+    has_tangents: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -136,6 +141,8 @@ def validate_glb_file(path: Path, *, require_textures: bool = True) -> Validated
     primitive_count = 0
     has_uvs = False
     has_normals = False
+    has_tangents = False
+    seen_pos_accessors: set[int] = set()
 
     for mesh in meshes:
         for prim in mesh.get("primitives") or []:
@@ -148,12 +155,16 @@ def validate_glb_file(path: Path, *, require_textures: bool = True) -> Validated
             if pos_idx is None or pos_idx >= len(accessors):
                 raise GLBValidationError("Mesh primitive missing valid POSITION accessor")
             v_count = int(accessors[pos_idx].get("count", 0))
-            total_vertices += v_count
+            if int(pos_idx) not in seen_pos_accessors:
+                total_vertices += v_count
+                seen_pos_accessors.add(int(pos_idx))
 
             if "TEXCOORD_0" in attrs:
                 has_uvs = True
             if "NORMAL" in attrs:
                 has_normals = True
+            if "TANGENT" in attrs:
+                has_tangents = True
 
             if "indices" in prim:
                 idx_acc = accessors[int(prim["indices"])]
@@ -196,15 +207,29 @@ def validate_glb_file(path: Path, *, require_textures: bool = True) -> Validated
             with Image.open(io.BytesIO(img_bytes)) as pil_im:
                 w, h = pil_im.size
                 fmt = (pil_im.format or "").lower()
+                mode = pil_im.mode or "RGB"
+                has_alpha = mode in ("RGBA", "LA", "PA") or "transparency" in pil_im.info
         except Exception as exc:
             raise GLBValidationError(f"Corrupt embedded texture in slot '{slot}': {exc}") from exc
         mime = img_obj.get("mimeType") or (f"image/{fmt}" if fmt else "application/octet-stream")
-        return PBRTextureInfo(slot=slot, width=w, height=h, mime_type=mime, byte_length=ln)
+        return PBRTextureInfo(
+            slot=slot,
+            width=w,
+            height=h,
+            mime_type=mime,
+            byte_length=ln,
+            mode=mode,
+            has_alpha=has_alpha,
+        )
 
     extracted_textures: list[PBRTextureInfo] = []
     seen_slots: list[str] = []
+    alpha_mode = "OPAQUE"
 
     for mat in materials:
+        mat_alpha_mode = str(mat.get("alphaMode") or "OPAQUE").upper()
+        if mat_alpha_mode != "OPAQUE":
+            alpha_mode = mat_alpha_mode
         pbr = mat.get("pbrMetallicRoughness") or {}
         slot_candidates = [
             ("base_color", pbr.get("baseColorTexture")),
@@ -244,6 +269,9 @@ def validate_glb_file(path: Path, *, require_textures: bool = True) -> Validated
         max_texture_height=max(heights),
         min_texture_width=min(widths),
         min_texture_height=min(heights),
+        alpha_mode=alpha_mode,
+        has_alpha_texture=any(t.slot == "base_color" and t.has_alpha for t in extracted_textures),
+        has_tangents=has_tangents,
     )
 
 
@@ -252,6 +280,7 @@ def build_quality_audit(
     requested_params: dict[str, Any],
     worker_telemetry: dict[str, Any],
     glb_report: ValidatedGLBReport,
+    mesh_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Combine requested settings, remote ComfyUI latent/token telemetry, and verified GLB maps without misrepresentation."""
     req_res = int(requested_params.get("resolution", 1536))
@@ -301,5 +330,12 @@ def build_quality_audit(
         "requested_texture_size": req_tex,
         "verified_pbr_maps": glb_report.pbr_maps,
         "verified_textures": glb_report.textures,
+        "strict_resolution": bool(
+            worker_telemetry.get("strict_resolution", requested_params.get("strict_resolution", False))
+        ),
+        "alpha_mode": glb_report.alpha_mode,
+        "has_alpha_texture": glb_report.has_alpha_texture,
+        "geometry_profile": str(requested_params.get("geometry_profile") or "default"),
+        "mesh_metrics": mesh_metrics,
         "quality_warnings": warnings,
     }
