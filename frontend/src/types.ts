@@ -1,4 +1,7 @@
-export type ModelId = "pixal3d" | "trellis2";
+import type { LookPresetRecord } from "./lookdev/types";
+
+export type ModelId = "pixal3d" | "pixal3d_multiview" | "trellis2";
+export type GeometryProfile = "default" | "hard_surface" | "organic";
 export type BgMode = "auto" | "force" | "skip";
 export type GpuType = "L4" | "A100" | "H100" | "T4";
 
@@ -25,6 +28,53 @@ export type JobStatus =
   | "FAILED"
   | "FAILED_OOM";
 
+export type AlphaMode = "AUTO" | "BLEND" | "MASK" | "OPAQUE";
+export type PivotMode = "bottom_center" | "center" | "origin";
+export type TransformGizmoMode = "off" | "translate" | "rotate" | "scale";
+export type CanonicalViewSlot = "front" | "left" | "back" | "right";
+export type TurnaroundLayout = "auto" | "4x1" | "2x2" | "3x1" | "2x1";
+
+export interface MultiviewSlotDiagnostic {
+  status: "ok" | "warning" | "error";
+  warnings: string[];
+  recommended_exclude: boolean;
+  coverage: number;
+  raw_bbox_size: [number, number];
+  border_clipped: boolean;
+}
+
+export interface TransformConfig {
+  pivot_mode: PivotMode;
+  rotation_deg: [number, number, number];
+  translation: [number, number, number];
+  scale: [number, number, number];
+  uniform_scale: boolean;
+  auto_upright_applied?: boolean;
+  origin_source?: string | null;
+  tilt_deg?: number | null;
+  diagnosis?: string | null;
+}
+
+export interface JobTransformState {
+  job_id: string;
+  config: TransformConfig | null;
+  updated_at: number | null;
+  raw_dimensions: [number, number, number] | null;
+  raw_min?: [number, number, number] | null;
+  raw_max?: [number, number, number] | null;
+}
+
+export interface GenerationPresetRecord {
+  id: string;
+  name: string;
+  description: string;
+  builtin?: boolean;
+  compatible_models: ModelId[];
+  params: GenerationParams;
+  created_at?: number;
+  updated_at?: number;
+}
+
 export interface GenerationParams {
   resolution: number;
   texture_size: number;
@@ -43,6 +93,23 @@ export interface GenerationParams {
   bake_normal_map: boolean;
   bake_ao_map: boolean;
   ao_samples: number;
+  strict_resolution: boolean;
+  preserve_alpha: boolean;
+  alpha_mode: AlphaMode;
+  geometry_profile?: GeometryProfile;
+  crease_angle?: number | null;
+  remesh_project_back?: number | null;
+  remesh_smooth_iters?: number | null;
+  uv_segmenter?: "pec" | "adaptive" | null;
+  uv_padding?: number | null;
+  cache_intermediates?: boolean;
+  multiview_fov?: number;
+  _multiview_paths?: Partial<Record<CanonicalViewSlot, string>>;
+  _multiview_normalized?: boolean;
+  _multiview_diagnostics?: Partial<Record<CanonicalViewSlot, MultiviewSlotDiagnostic>>;
+  _multiview_excluded?: CanonicalViewSlot[];
+  _multiview_flipped?: CanonicalViewSlot[];
+  _multiview_fallback_single_view?: boolean;
 }
 
 export const MAX_QUALITY_DEFAULTS: GenerationParams = {
@@ -63,6 +130,12 @@ export const MAX_QUALITY_DEFAULTS: GenerationParams = {
   bake_normal_map: true,
   bake_ao_map: true,
   ao_samples: 64,
+  strict_resolution: false,
+  preserve_alpha: true,
+  alpha_mode: "AUTO",
+  geometry_profile: "default",
+  cache_intermediates: true,
+  multiview_fov: 20.0,
 };
 
 export interface GoogleAuthStatus {
@@ -136,6 +209,44 @@ export interface StudioSettings {
   measured_upload_mbps: number | null;
   measured_hf_download_mbps: number | null;
   preferred_restore_method: string | null;
+  default_generation_preset_id?: string | null;
+  auto_orient_on_generate?: boolean;
+  auto_normalize_on_generate?: boolean;
+}
+
+export interface MeshQualityMetrics {
+  face_count: number;
+  vertex_count: number;
+  welded_vertex_count: number;
+  bounding_box_diagonal: number;
+  watertight: boolean;
+  manifold_edge_ratio: number;
+  boundary_edges: number;
+  non_manifold_edges: number;
+  degenerate_faces: number;
+  mean_triangle_aspect_quality: number;
+  sharp_edge_ratio_30deg: number;
+  dihedral_p50_deg: number;
+  dihedral_p90_deg: number;
+  dihedral_p95_deg: number;
+  planar_patch_normal_std_deg: number;
+  uv_utilization_pct: number;
+  uv_out_of_bounds_ratio: number;
+  uv_seam_vertex_overhead_pct: number;
+}
+
+export interface CompareReport {
+  before: MeshQualityMetrics;
+  after: MeshQualityMetrics;
+  deltas: {
+    face_count_delta: number;
+    flatness_improvement_deg: number;
+    sharp_edge_delta: number;
+    uv_utilization_delta_pct: number;
+    mean_surface_distance_ratio: number;
+    p95_surface_distance_ratio: number;
+    hausdorff_ratio: number;
+  };
 }
 
 export interface QualityReport {
@@ -162,9 +273,18 @@ export interface QualityReport {
     height: number;
     mime_type: string;
     byte_length: number;
+    mode?: string;
+    has_alpha?: boolean;
   }>;
+  strict_resolution?: boolean;
+  alpha_mode?: string;
+  has_alpha_texture?: boolean;
+  geometry_profile?: string;
+  mesh_metrics?: MeshQualityMetrics | null;
   quality_warnings: string[];
 }
+
+export type SimplificationBackend = "meshoptimizer" | "pyfqmr";
 
 export interface DerivativeInfo {
   preset: string;
@@ -174,6 +294,43 @@ export interface DerivativeInfo {
   vertex_count: number;
   max_texture_width: number;
   pbr_maps: string[];
+  target_faces?: number;
+  target_met?: boolean;
+  decimation_limitation?: string | null;
+  has_normals?: boolean;
+  has_tangents?: boolean;
+  includes_transform?: boolean;
+  includes_lookdev?: boolean;
+  simplification_backend?: SimplificationBackend;
+  target_error?: number | null;
+  result_error?: number | null;
+  accepted?: boolean;
+  rejection_reason?: string | null;
+  stats?: {
+    planes_fitted: number;
+    cylinders_fitted: number;
+    edge_chains_aligned: number;
+  };
+  comparison?: CompareReport;
+}
+
+export interface CollectionRecord {
+  id: string;
+  name: string;
+  color: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface LibraryStorageSummary {
+  total_bytes: number;
+  assets_bytes: number;
+  uploads_bytes: number;
+  job_count: number;
+  active_count: number;
+  failed_cancelled_count: number;
+  failed_cancelled_bytes: number;
+  per_job_bytes: Record<string, number>;
 }
 
 export interface JobRecord {
@@ -185,6 +342,12 @@ export interface JobRecord {
   cutout_reason: string | null;
   params: Partial<GenerationParams>;
   source_filename: string;
+  display_name?: string | null;
+  is_favorite?: boolean;
+  is_archived?: boolean;
+  collection_id?: string | null;
+  asset_group_id?: string | null;
+  parent_job_id?: string | null;
   cutout_image_path: string | null;
   master_glb_path: string | null;
   derivatives: Record<string, DerivativeInfo>;
@@ -243,5 +406,11 @@ export interface BootstrapPayload {
   runtime: RuntimeState;
   settings: StudioSettings;
   jobs: JobRecord[];
+  collections?: CollectionRecord[];
+  custom_look_presets: LookPresetRecord[];
+  custom_generation_presets: GenerationPresetRecord[];
   export_presets: ExportPresetOption[];
+  simplification_backends?: SimplificationBackend[];
+  default_simplification_backend?: SimplificationBackend;
+  default_meshopt_target_error?: number;
 }

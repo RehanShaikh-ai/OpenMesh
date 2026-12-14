@@ -1,23 +1,43 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
-  AlertTriangle,
+  ChevronDown,
   Clock,
   Cpu,
-  Flame,
+  FolderKanban,
   Loader2,
+  PlusSquare,
   Power,
   RefreshCw,
   Settings,
+  SlidersHorizontal,
+  Terminal,
   Zap,
 } from "lucide-react";
 import { studioApi } from "../api";
-import type { GpuType, RuntimeState, StudioSettings } from "../types";
+import { ExportMenu } from "./ExportMenu";
+import type { ExportPresetOption, GpuType, JobRecord, RuntimeState, SimplificationBackend, StudioSettings } from "../types";
 
 interface Props {
   runtime: RuntimeState;
   settings: StudioSettings;
   googleAuthenticated: boolean;
+  selectedJob: JobRecord | null;
+  activeRunningJob: JobRecord | null;
+  activeVariant: string;
+  exportPresets: ExportPresetOption[];
+  simplificationBackends?: SimplificationBackend[];
+  defaultSimplificationBackend?: SimplificationBackend;
+  defaultMeshoptTargetError?: number;
+  createOpen: boolean;
+  lookDevOpen: boolean;
+  historyOpen: boolean;
+  diagnosticsOpen: boolean;
+  onToggleCreate: () => void;
+  onToggleLookDev: () => void;
+  onToggleHistory: () => void;
+  onToggleDiagnostics: () => void;
+  onSelectVariant: (variant: string) => void;
   onOpenSetup: () => void;
   onRefresh: () => Promise<void>;
   onError: (msg: string) => void;
@@ -35,22 +55,59 @@ export const RuntimeHeader: React.FC<Props> = ({
   runtime,
   settings,
   googleAuthenticated,
+  selectedJob,
+  activeRunningJob,
+  activeVariant,
+  exportPresets,
+  simplificationBackends,
+  defaultSimplificationBackend,
+  defaultMeshoptTargetError,
+  createOpen,
+  lookDevOpen,
+  historyOpen,
+  diagnosticsOpen,
+  onToggleCreate,
+  onToggleLookDev,
+  onToggleHistory,
+  onToggleDiagnostics,
+  onSelectVariant,
   onOpenSetup,
   onRefresh,
   onError,
 }) => {
   const [selectedGpu, setSelectedGpu] = useState<GpuType>(settings.preferred_gpu || "L4");
   const [busy, setBusy] = useState(false);
+  const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setSelectedGpu(settings.preferred_gpu || "L4");
   }, [settings.preferred_gpu]);
 
   useEffect(() => {
+    if (!runtimeOpen && runtime.status !== "ACTIVE_IDLE") return;
     const id = window.setInterval(() => setNowSec(Date.now() / 1000), 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [runtimeOpen, runtime.status]);
+
+  useEffect(() => {
+    if (!runtimeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setRuntimeOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setRuntimeOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [runtimeOpen]);
 
   const isConnected =
     runtime.status === "ACTIVE_IDLE" ||
@@ -66,17 +123,27 @@ export const RuntimeHeader: React.FC<Props> = ({
       ? formatCountdown(runtime.idle_deadline_at, nowSec)
       : null;
 
-  const statusMeta: Record<string, { label: string; cls: string }> = {
-    DISCONNECTED: { label: "Disconnected", cls: "badge-offline" },
-    ALLOCATING: { label: `Allocating ${runtime.gpu_type}...`, cls: "badge-busy" },
-    BOOTSTRAPPING: { label: "Bootstrapping ComfyUI...", cls: "badge-busy" },
-    ACTIVE_IDLE: { label: `${runtime.gpu_name_reported || runtime.gpu_type} Ready`, cls: "badge-ok" },
-    ACTIVE_BUSY: { label: `${runtime.gpu_type} Generating`, cls: "badge-active" },
-    RECONNECTING: { label: "Reconnecting CLI...", cls: "badge-warn" },
-    DISCONNECTING: { label: "Confirming Stop...", cls: "badge-warn" },
-    FAILED: { label: "Runtime Attention", cls: "badge-err" },
+  const statusLabel: Record<string, string> = {
+    DISCONNECTED: "Offline",
+    ALLOCATING: `Allocating ${runtime.gpu_type}`,
+    BOOTSTRAPPING: "Bootstrapping",
+    ACTIVE_IDLE: `${runtime.gpu_name_reported || runtime.gpu_type} Ready`,
+    ACTIVE_BUSY: `${runtime.gpu_type} Busy`,
+    RECONNECTING: "Reconnecting",
+    DISCONNECTING: "Stopping",
+    FAILED: "Runtime Error",
   };
-  const badge = statusMeta[runtime.status] || { label: runtime.status, cls: "badge-offline" };
+
+  const dotClass =
+    runtime.status === "ACTIVE_IDLE"
+      ? "dot-ok"
+      : runtime.status === "ACTIVE_BUSY" || isTransitioning
+      ? "dot-active"
+      : runtime.status === "RECONNECTING" || runtime.worker_health === "DEGRADED"
+      ? "dot-warn"
+      : runtime.status === "FAILED"
+      ? "dot-err"
+      : "dot-off";
 
   const handleConnect = async () => {
     if (!googleAuthenticated) {
@@ -125,156 +192,293 @@ export const RuntimeHeader: React.FC<Props> = ({
   };
 
   const budgetRemaining = Math.max(0, settings.ccu_budget_cap - settings.ccu_consumed_tracked);
+  const hasDiagnosticAlert = Boolean(
+    runtime.last_error ||
+      (selectedJob && (selectedJob.status === "FAILED" || selectedJob.status === "FAILED_OOM"))
+  );
+
+  // Compute subtle top-bar progress when a job is actively running
+  let runningPct: number | null = null;
+  if (activeRunningJob) {
+    if (
+      activeRunningJob.sampler_step !== null &&
+      activeRunningJob.sampler_total_steps !== null &&
+      activeRunningJob.sampler_total_steps > 0
+    ) {
+      runningPct = Math.min(100, (activeRunningJob.sampler_step / activeRunningJob.sampler_total_steps) * 100);
+    } else if (
+      activeRunningJob.transfer_bytes_done !== null &&
+      activeRunningJob.transfer_bytes_total !== null &&
+      activeRunningJob.transfer_bytes_total > 0
+    ) {
+      runningPct = Math.min(100, (activeRunningJob.transfer_bytes_done / activeRunningJob.transfer_bytes_total) * 100);
+    }
+  }
 
   return (
-    <header className="studio-header">
-      <div className="brand-block">
-        <div className="brand-mark">OM</div>
-        <div>
-          <div className="brand-title">OpenMesh Studio</div>
-          <div className="brand-sub">Colab Headless ComfyUI 3D</div>
-        </div>
-      </div>
-
-      <div className="runtime-controls-strip">
-        <span className={`status-badge ${badge.cls}`}>
-          {isTransitioning || runtime.status === "RECONNECTING" ? (
-            <Loader2 size={13} className="spin" />
-          ) : runtime.status === "FAILED" ? (
-            <AlertTriangle size={13} />
-          ) : (
-            <span className="status-dot" />
-          )}
-          {badge.label}
-        </span>
-
-        {isConnected && (
-          <span
-            className={`health-pill ${
-              runtime.worker_health === "HEALTHY"
-                ? "health-ok"
-                : runtime.worker_health === "DEGRADED"
-                ? "health-warn"
-                : "health-off"
-            }`}
-            title="Independent ComfyUI worker health"
-          >
-            <Activity size={12} /> Worker {runtime.worker_health}
-          </span>
-        )}
-
-        <select
-          className="select-sm"
-          value={selectedGpu}
-          disabled={isConnected || isTransitioning || busy}
-          onChange={(e) => {
-            const g = e.target.value as GpuType;
-            setSelectedGpu(g);
-            void toggleSetting({ preferred_gpu: g });
-          }}
-          aria-label="Target Colab GPU"
+    <header className="studio-topbar">
+      <div className="topbar-left">
+        <button
+          type="button"
+          className={`bar-btn ${createOpen ? "is-open" : ""}`}
+          onClick={onToggleCreate}
+          title="Toggle Create & Queue drawer"
         >
-          <option value="L4">NVIDIA L4 (24 GB)</option>
-          <option value="A100">NVIDIA A100 (40/80 GB)</option>
-          <option value="H100">NVIDIA H100 (80 GB)</option>
-          <option value="T4">NVIDIA T4 (16 GB)</option>
-        </select>
+          <PlusSquare size={14} />
+          <span>Create</span>
+        </button>
 
-        {!isConnected ? (
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={handleConnect}
-            disabled={busy || isTransitioning}
-          >
-            {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Zap size={14} />}
-            Connect
-          </button>
-        ) : (
-          <button
-            className="btn btn-danger btn-sm"
-            onClick={handleDisconnect}
-            disabled={busy || isTransitioning}
-          >
-            {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Power size={14} />}
-            Disconnect
-          </button>
-        )}
+        <div className="topbar-brand">
+          <span className="brand-name">OpenMesh</span>
+          {selectedJob && (
+            <>
+              <span className="topbar-sep">/</span>
+              <span className="asset-crumb" title={selectedJob.source_filename}>
+                {selectedJob.source_filename}
+              </span>
+            </>
+          )}
+        </div>
       </div>
 
-      <div className="telemetry-strip">
-        {runtime.vram_total_mb ? (
-          <div className="metric-chip" title="Remote GPU Utilization & VRAM">
-            <Cpu size={13} />
-            <span>
-              GPU {runtime.gpu_util_pct ?? 0}% • VRAM {((runtime.vram_used_mb ?? 0) / 1024).toFixed(1)}/
-              {(runtime.vram_total_mb / 1024).toFixed(1)} GB
-            </span>
-            {runtime.ram_total_mb ? (
-              <span className="muted-xs">
-                • RAM {((runtime.ram_used_mb ?? 0) / 1024).toFixed(1)}/{(runtime.ram_total_mb / 1024).toFixed(0)} GB
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+      <div className="topbar-right">
+        {/* Runtime Trigger + Collapsible Telemetry/Controls Popover */}
+        <div className="popover-anchor" ref={popoverRef}>
+          <button
+            type="button"
+            className={`bar-btn runtime-trigger ${runtimeOpen ? "is-open" : ""}`}
+            onClick={() => setRuntimeOpen((v) => !v)}
+            title="Colab GPU runtime, telemetry & idle guard"
+          >
+            {isTransitioning || runtime.status === "RECONNECTING" ? (
+              <Loader2 size={12} className="spin" />
+            ) : (
+              <span className={`status-dot ${dotClass}`} />
+            )}
+            <span>{statusLabel[runtime.status] || runtime.status}</span>
+            {countdown && <span className="mono-xs muted-text">{countdown}</span>}
+            <ChevronDown size={12} className="muted-text" />
+          </button>
 
-        <div className="metric-chip" title="Colab Compute Unit Balance, Burn Rate & Session Safety Cap">
-          <Flame size={13} />
-          <span>
-            {runtime.ccu_balance !== null ? `${runtime.ccu_balance.toFixed(2)} CU` : "CCU --"}
-            {runtime.ccu_burn_rate_per_hour !== null ? ` (${runtime.ccu_burn_rate_per_hour.toFixed(2)}/hr)` : ""}
-          </span>
-          <span className={`muted-xs ${budgetRemaining <= 1.5 ? "text-warn" : ""}`}>
-            • Used {settings.ccu_consumed_tracked.toFixed(2)}/{settings.ccu_budget_cap.toFixed(1)} CU
-          </span>
-        </div>
+          {runtimeOpen && (
+            <div className="popover-menu runtime-popover" role="dialog" aria-label="Runtime & Telemetry">
+              <div className="popover-header">
+                <span className="popover-title">Colab Runtime</span>
+                {isConnected && (
+                  <span className={`health-tag ${runtime.worker_health === "HEALTHY" ? "ok" : "warn"}`}>
+                    <Activity size={11} /> Worker {runtime.worker_health}
+                  </span>
+                )}
+              </div>
 
-        <div className="idle-guard-group">
-          {countdown !== null && (
-            <div className="idle-countdown" title="Auto-disconnect idle countdown (runs in backend even if tab closes)">
-              <Clock size={13} />
-              <span>Idle stop {countdown}</span>
-              <button className="btn-link-xs" onClick={handleExtend}>
-                <RefreshCw size={11} /> Extend
-              </button>
+              {runtime.status_detail && (
+                <div className="popover-detail">{runtime.status_detail}</div>
+              )}
+
+              <div className="runtime-action-row">
+                <select
+                  className="select-sm"
+                  value={selectedGpu}
+                  disabled={isConnected || isTransitioning || busy}
+                  onChange={(e) => {
+                    const g = e.target.value as GpuType;
+                    setSelectedGpu(g);
+                    void toggleSetting({ preferred_gpu: g });
+                  }}
+                  aria-label="Target Colab GPU"
+                >
+                  <option value="L4">NVIDIA L4 (24 GB)</option>
+                  <option value="A100">NVIDIA A100 (40/80 GB)</option>
+                  <option value="H100">NVIDIA H100 (80 GB)</option>
+                  <option value="T4">NVIDIA T4 (16 GB)</option>
+                </select>
+
+                {!isConnected ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleConnect}
+                    disabled={busy || isTransitioning}
+                  >
+                    {busy || isTransitioning ? <Loader2 size={13} className="spin" /> : <Zap size={13} />}
+                    Connect
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={handleDisconnect}
+                    disabled={busy || isTransitioning}
+                  >
+                    {busy || isTransitioning ? <Loader2 size={13} className="spin" /> : <Power size={13} />}
+                    Disconnect
+                  </button>
+                )}
+              </div>
+
+              <div className="popover-divider" />
+
+              <div className="telemetry-kv-grid">
+                {runtime.vram_total_mb ? (
+                  <>
+                    <div className="kv-row">
+                      <span className="kv-label">
+                        <Cpu size={12} /> GPU / VRAM
+                      </span>
+                      <span className="mono-xs">
+                        {runtime.gpu_util_pct ?? 0}% · {((runtime.vram_used_mb ?? 0) / 1024).toFixed(1)}/
+                        {(runtime.vram_total_mb / 1024).toFixed(1)} GB
+                      </span>
+                    </div>
+                    {runtime.ram_total_mb ? (
+                      <div className="kv-row">
+                        <span className="kv-label">System RAM</span>
+                        <span className="mono-xs">
+                          {((runtime.ram_used_mb ?? 0) / 1024).toFixed(1)}/
+                          {(runtime.ram_total_mb / 1024).toFixed(0)} GB
+                        </span>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+
+                <div className="kv-row">
+                  <span className="kv-label">Colab Balance</span>
+                  <span className="mono-xs">
+                    {runtime.ccu_balance !== null ? `${runtime.ccu_balance.toFixed(2)} CU` : "--"}
+                    {runtime.ccu_burn_rate_per_hour !== null
+                      ? ` (${runtime.ccu_burn_rate_per_hour.toFixed(2)}/hr)`
+                      : ""}
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-label">Session Cap</span>
+                  <span className={`mono-xs ${budgetRemaining <= 1.5 ? "text-warn" : ""}`}>
+                    {settings.ccu_consumed_tracked.toFixed(2)} / {settings.ccu_budget_cap.toFixed(1)} CU
+                  </span>
+                </div>
+              </div>
+
+              <div className="popover-divider" />
+
+              <div className="runtime-guards">
+                {countdown !== null && (
+                  <div className="kv-row">
+                    <span className="kv-label">
+                      <Clock size={12} /> Idle Stop
+                    </span>
+                    <div className="inline-actions">
+                      <span className="mono-xs">{countdown}</span>
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={handleExtend}>
+                        <RefreshCw size={11} /> Extend
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="kv-row">
+                  <span className="kv-label">Idle Timeout</span>
+                  <select
+                    className="select-xs"
+                    value={settings.idle_timeout_seconds}
+                    onChange={(e) => void toggleSetting({ idle_timeout_seconds: Number(e.target.value) })}
+                  >
+                    <option value={600}>10 min</option>
+                    <option value={900}>15 min</option>
+                    <option value={1800}>30 min</option>
+                    <option value={3600}>60 min</option>
+                  </select>
+                </div>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={settings.keep_gpu_warm}
+                    onChange={(e) => void toggleSetting({ keep_gpu_warm: e.target.checked })}
+                  />
+                  <span>Keep GPU warm (pause idle stop)</span>
+                </label>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={settings.disconnect_on_queue_complete}
+                    onChange={(e) =>
+                      void toggleSetting({ disconnect_on_queue_complete: e.target.checked })
+                    }
+                  />
+                  <span>Stop GPU when queue completes</span>
+                </label>
+              </div>
             </div>
           )}
-
-          <select
-            className="select-xs"
-            value={settings.idle_timeout_seconds}
-            onChange={(e) => void toggleSetting({ idle_timeout_seconds: Number(e.target.value) })}
-            title="Idle auto-disconnect timeout"
-          >
-            <option value={600}>Idle: 10m</option>
-            <option value={900}>Idle: 15m</option>
-            <option value={1800}>Idle: 30m</option>
-            <option value={3600}>Idle: 60m</option>
-          </select>
-
-          <label className="toggle-pill" title="Pause idle auto-disconnect while keeping budget cap active">
-            <input
-              type="checkbox"
-              checked={settings.keep_gpu_warm}
-              onChange={(e) => void toggleSetting({ keep_gpu_warm: e.target.checked })}
-            />
-            <span>Keep warm</span>
-          </label>
-
-          <label className="toggle-pill" title="Automatically disconnect GPU as soon as the FIFO queue finishes">
-            <input
-              type="checkbox"
-              checked={settings.disconnect_on_queue_complete}
-              onChange={(e) => void toggleSetting({ disconnect_on_queue_complete: e.target.checked })}
-            />
-            <span>Stop on queue end</span>
-          </label>
         </div>
 
-        <button className="btn btn-ghost btn-sm" onClick={onOpenSetup} title="Google Auth, HF Token & Local Cache">
+        <ExportMenu
+          job={selectedJob}
+          activeVariant={activeVariant}
+          exportPresets={exportPresets}
+          simplificationBackends={simplificationBackends}
+          defaultBackend={defaultSimplificationBackend}
+          defaultTargetError={defaultMeshoptTargetError}
+          onSelectVariant={onSelectVariant}
+          onRefresh={onRefresh}
+          onError={onError}
+        />
+
+        <button
+          type="button"
+          className={`bar-btn ${lookDevOpen ? "is-open" : ""}`}
+          onClick={onToggleLookDev}
+          title="Toggle non-destructive Look Development studio"
+        >
+          <SlidersHorizontal size={14} />
+          <span>Look Dev</span>
+        </button>
+
+        <button
+          type="button"
+          className={`bar-btn ${historyOpen ? "is-open" : ""}`}
+          onClick={onToggleHistory}
+          title="Toggle Asset Library drawer"
+        >
+          <FolderKanban size={14} />
+          <span>Library</span>
+        </button>
+
+        <button
+          type="button"
+          className={`bar-btn ${diagnosticsOpen ? "is-open" : ""}`}
+          onClick={onToggleDiagnostics}
+          title="Toggle Runtime Diagnostics & Logs drawer"
+        >
+          <Terminal size={14} />
+          <span>Diagnostics</span>
+          {(activeRunningJob || hasDiagnosticAlert) && (
+            <span className={`mini-dot ${hasDiagnosticAlert ? "dot-err" : "dot-active"}`} />
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="bar-icon-btn"
+          onClick={onOpenSetup}
+          title="Google Auth, HF Token & Local Cache"
+          aria-label="Setup"
+        >
           <Settings size={15} />
-          Setup
         </button>
       </div>
+
+      {activeRunningJob && (
+        <div className="topbar-progress-track" title={`${activeRunningJob.stage}`}>
+          {runningPct !== null ? (
+            <div className="topbar-progress-fill" style={{ width: `${Math.round(runningPct)}%` }} />
+          ) : (
+            <div className="topbar-progress-indeterminate" />
+          )}
+        </div>
+      )}
     </header>
   );
 };

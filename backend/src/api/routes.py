@@ -1,25 +1,51 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
 from src.api.schemas import (
+    AutoOrientRequest,
+    BulkJobActionRequest,
+    CollectionSaveRequest,
+    CollectionUpdateRequest,
+    CompareJobsRequest,
     EnqueueJobRequest,
+    ExportPresetRequest,
+    GenerationPresetImportRequest,
+    GenerationPresetSaveRequest,
     GoogleVerifyRequest,
     HFTokenRequest,
+    JobLookSaveRequest,
+    JobMetadataUpdateRequest,
+    JobTransformSaveRequest,
+    LocalRefineRequest,
+    LookPresetSaveRequest,
+    MaterialRefineRequest,
+    MultiviewUpdateRequest,
     PrepareRequest,
     ReprocessCutoutRequest,
+    ReprocessJobRequest,
+    RetryJobRequest,
     RuntimeConnectRequest,
     RuntimeExtendRequest,
     SettingsUpdateRequest,
+    TransparencyRepairRequest,
 )
-from src.assets.export_presets import EXPORT_PRESETS
-from src.config import COMFYUI_COMMIT_SHA, COMFYUI_VERSION_TAG
+from src.assets.export_presets import (
+    DEFAULT_MESHOPT_TARGET_ERROR,
+    DEFAULT_SIMPLIFICATION_BACKEND,
+    EXPORT_PRESETS,
+    SUPPORTED_SIMPLIFICATION_BACKENDS,
+)
+from src.config import COMFYUI_COMMIT_SHA, COMFYUI_VERSION_TAG, FORBIDDEN_QUANTIZED_PATTERNS
+from src.preparation.multiview_prep import CANONICAL_SLOTS, slice_turnaround_sheet
 from src.runtime.colab_cli import ColabCLIError
 from src.runtime.manager import StudioManager
 
@@ -45,7 +71,10 @@ async def get_bootstrap_state(mgr: StudioManager = Depends(get_manager)) -> dict
         "preparation": mgr.get_preparation_status(),
         "runtime": mgr.db.get_runtime(),
         "settings": mgr.db.get_settings(),
-        "jobs": mgr.db.list_jobs(limit=100),
+        "jobs": mgr.db.list_jobs(limit=250),
+        "collections": mgr.db.list_collections(),
+        "custom_look_presets": mgr.db.list_look_presets(),
+        "custom_generation_presets": mgr.db.list_generation_presets(),
         "export_presets": [
             {
                 "key": p.key,
@@ -55,6 +84,9 @@ async def get_bootstrap_state(mgr: StudioManager = Depends(get_manager)) -> dict
             }
             for p in EXPORT_PRESETS.values()
         ],
+        "simplification_backends": list(SUPPORTED_SIMPLIFICATION_BACKENDS),
+        "default_simplification_backend": DEFAULT_SIMPLIFICATION_BACKEND,
+        "default_meshopt_target_error": DEFAULT_MESHOPT_TARGET_ERROR,
     }
 
 
@@ -169,7 +201,7 @@ async def runtime_extend(req: RuntimeExtendRequest, mgr: StudioManager = Depends
 
 @router.patch("/settings")
 async def patch_settings(req: SettingsUpdateRequest, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
-    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    updates = req.model_dump(exclude_unset=True)
     return mgr.apply_settings_update(**updates)
 
 
@@ -177,7 +209,7 @@ async def patch_settings(req: SettingsUpdateRequest, mgr: StudioManager = Depend
 @router.post("/jobs/upload")
 async def upload_job(
     file: UploadFile = File(...),
-    model: Literal["pixal3d", "trellis2"] = Form("pixal3d"),
+    model: Literal["pixal3d", "pixal3d_multiview", "trellis2"] = Form("pixal3d"),
     bg_mode: Literal["auto", "force", "skip"] = Form("auto"),
     params_json: str = Form("{}"),
     mgr: StudioManager = Depends(get_manager),
@@ -198,6 +230,83 @@ async def upload_job(
             bg_mode=bg_mode,
             params=params,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/upload-multiview")
+async def upload_multiview_job(
+    front: UploadFile = File(...),
+    left: UploadFile | None = File(None),
+    back: UploadFile | None = File(None),
+    right: UploadFile | None = File(None),
+    bg_mode: Literal["auto", "force", "skip"] = Form("auto"),
+    params_json: str = Form("{}"),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    front_bytes = await front.read()
+    if not front_bytes:
+        raise HTTPException(status_code=400, detail="Front reference image is empty.")
+    try:
+        params = json.loads(params_json) if params_json else {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid params_json: {exc}") from exc
+
+    extra_views: dict[str, tuple[str, bytes]] = {}
+    for key, uf in (("left", left), ("back", back), ("right", right)):
+        if uf is not None:
+            b = await uf.read()
+            if b:
+                extra_views[key] = (uf.filename or f"{key}.png", b)
+
+    try:
+        return await mgr.upload_multiview_and_prepare_cutouts(
+            front=(front.filename or "front.png", front_bytes),
+            extra_views=extra_views,
+            bg_mode=bg_mode,
+            params=params,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/multiview/slice-turnaround")
+async def slice_multiview_turnaround(
+    file: UploadFile = File(...),
+    layout: Literal["auto", "4x1", "2x2", "3x1", "2x1"] = Form("auto"),
+) -> dict[str, Any]:
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded turnaround image is empty.")
+    try:
+        sliced = slice_turnaround_sheet(raw_bytes, layout=layout)
+        return {
+            "layout": layout,
+            "slots": {
+                slot: f"data:image/png;base64,{base64.b64encode(png_b).decode('ascii')}"
+                for slot, png_b in sliced.items()
+            },
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/jobs/{job_id}/multiview")
+async def update_multiview_slots(
+    job_id: str,
+    req: MultiviewUpdateRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        swap_pair = (req.swap_slots[0], req.swap_slots[1]) if req.swap_slots else None
+        return await mgr.update_multiview_job(
+            job_id,
+            excluded_views=req.excluded_views,
+            flipped_views=req.flipped_views,
+            swap_slots=swap_pair,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -262,14 +371,93 @@ async def get_cutout_image(job_id: str, mgr: StudioManager = Depends(get_manager
     return FileResponse(job["cutout_image_path"], media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/jobs/{job_id}/view-image/{slot}")
+async def get_multiview_slot_image(
+    job_id: str,
+    slot: Literal["front", "left", "back", "right"],
+    mgr: StudioManager = Depends(get_manager),
+) -> FileResponse:
+    job = mgr.db.get_job(job_id)
+    if not job or slot not in CANONICAL_SLOTS:
+        raise HTTPException(status_code=404, detail="Job or view slot not found")
+    params = job.get("params") or {}
+    if slot == "front":
+        target = job.get("cutout_image_path") or job.get("source_image_path")
+    else:
+        mv_paths = params.get("_multiview_paths") or {}
+        mv_sources = params.get("_multiview_sources") or {}
+        target = mv_paths.get(slot) or mv_sources.get(slot)
+    if not target or not Path(target).exists():
+        raise HTTPException(status_code=404, detail=f"Image for slot '{slot}' not found")
+    return FileResponse(target, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
 @router.post("/jobs/{job_id}/export/{preset_key}")
 async def export_preset_glb(
     job_id: str,
     preset_key: str,
+    req: ExportPresetRequest | None = Body(default=None),
     mgr: StudioManager = Depends(get_manager),
 ) -> dict[str, Any]:
     try:
-        return await mgr.create_derivative_export(job_id, preset_key)
+        opts = req or ExportPresetRequest()
+        return await mgr.create_derivative_export(
+            job_id,
+            preset_key,
+            apply_transform=opts.apply_transform,
+            apply_lookdev=opts.apply_lookdev,
+            backend=opts.backend,
+            target_error=opts.target_error,
+            lock_border=opts.lock_border,
+            preserve_uv_seams=opts.preserve_uv_seams,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/refine-local")
+async def refine_local_hard_surface(
+    job_id: str,
+    req: LocalRefineRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return await mgr.refine_job_local(job_id, **req.model_dump())
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/reprocess")
+async def reprocess_job_from_cache(
+    job_id: str,
+    req: ReprocessJobRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return mgr.reprocess_job_from_cache(job_id, req.params)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/compare")
+async def compare_job_variants(
+    job_id: str,
+    req: CompareJobsRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return await mgr.compare_job_variants(
+            job_id,
+            other_job_id=req.other_job_id,
+            variant_a=req.variant_a,
+            variant_b=req.variant_b,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -279,25 +467,383 @@ async def download_glb(
     job_id: str,
     variant: str = Query(default="master"),
     download: bool = Query(default=False),
+    apply_transform: bool = Query(default=False),
+    apply_lookdev: bool = Query(default=False),
     mgr: StudioManager = Depends(get_manager),
 ) -> FileResponse:
+    try:
+        out_path, dl_name = await mgr.prepare_glb_for_serving(
+            job_id,
+            variant=variant,
+            apply_transform=apply_transform,
+            apply_lookdev=apply_lookdev,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{dl_name}"'
+    return FileResponse(str(out_path), media_type="model/gltf-binary", headers=headers)
+
+
+# --- Non-Destructive Look Development & Material Refinement ---
+@router.get("/look-presets")
+async def list_look_presets(mgr: StudioManager = Depends(get_manager)) -> list[dict[str, Any]]:
+    return mgr.db.list_look_presets()
+
+
+@router.post("/look-presets")
+async def create_look_preset(
+    req: LookPresetSaveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    preset_id = f"custom_{uuid.uuid4().hex[:10]}"
+    return mgr.db.upsert_look_preset(
+        preset_id=preset_id,
+        name=req.name.strip(),
+        description=req.description.strip(),
+        config=req.config,
+    )
+
+
+@router.put("/look-presets/{preset_id}")
+async def update_look_preset(
+    preset_id: str,
+    req: LookPresetSaveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    return mgr.db.upsert_look_preset(
+        preset_id=preset_id,
+        name=req.name.strip(),
+        description=req.description.strip(),
+        config=req.config,
+    )
+
+
+@router.delete("/look-presets/{preset_id}")
+async def delete_look_preset(
+    preset_id: str,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    deleted = mgr.db.delete_look_preset(preset_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Look preset not found")
+    return {"ok": True, "id": preset_id}
+
+
+@router.get("/jobs/{job_id}/look")
+async def get_job_look(
+    job_id: str,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
     job = mgr.db.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    saved = mgr.db.get_job_look(job_id)
+    if not saved:
+        return {"job_id": job_id, "preset_id": "neutral_studio", "config": None, "updated_at": None}
+    return saved
 
-    stem = Path(job["source_filename"]).stem or job_id
-    if variant == "master":
-        glb_path_str = job.get("master_glb_path")
-        dl_name = f"{stem}_{job['model']}_master_1M_4K.glb"
-    else:
-        deriv = (job.get("derivatives") or {}).get(variant)
-        glb_path_str = deriv.get("path") if deriv else None
-        dl_name = f"{stem}_{job['model']}_{variant}.glb"
 
-    if not glb_path_str or not Path(glb_path_str).exists():
-        raise HTTPException(status_code=404, detail=f"GLB variant '{variant}' not available")
+@router.put("/jobs/{job_id}/look")
+async def save_job_look(
+    job_id: str,
+    req: JobLookSaveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    job = mgr.db.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return mgr.save_job_look_and_invalidate(job_id, preset_id=req.preset_id, config=req.config)
 
-    headers = {}
-    if download:
-        headers["Content-Disposition"] = f'attachment; filename="{dl_name}"'
-    return FileResponse(glb_path_str, media_type="model/gltf-binary", headers=headers)
+
+@router.delete("/jobs/{job_id}/look")
+async def reset_job_look(
+    job_id: str,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    job = mgr.db.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    mgr.delete_job_look_and_invalidate(job_id)
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/jobs/{job_id}/refine-materials")
+async def refine_job_materials(
+    job_id: str,
+    req: MaterialRefineRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return await mgr.refine_job_materials(job_id, req.model_dump())
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/repair-transparency")
+async def repair_job_transparency(
+    job_id: str,
+    req: TransparencyRepairRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return await mgr.repair_job_transparency(
+            job_id,
+            transparency_mode=req.transparency_mode,
+            include_derivatives=req.include_derivatives,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Orientation & Non-Destructive Transform Tools ---
+@router.get("/jobs/{job_id}/transform")
+async def get_job_transform(job_id: str, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    try:
+        return await mgr.get_job_transform_state(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/jobs/{job_id}/transform")
+async def save_job_transform(
+    job_id: str,
+    req: JobTransformSaveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    job = mgr.db.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return mgr.save_job_transform_and_invalidate(job_id, req.model_dump())
+
+
+@router.delete("/jobs/{job_id}/transform")
+async def reset_job_transform(job_id: str, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    job = mgr.db.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    mgr.delete_job_transform_and_invalidate(job_id)
+    return {"ok": True, "job_id": job_id}
+
+
+@router.post("/jobs/{job_id}/transform/auto-orient")
+async def auto_orient_job(
+    job_id: str,
+    req: AutoOrientRequest | None = Body(default=None),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    opts = req or AutoOrientRequest()
+    try:
+        return await mgr.auto_orient_job(
+            job_id,
+            pivot_mode=opts.pivot_mode,
+            normalize_scale=opts.normalize_scale,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Generation Presets (Separate from Look Development) ---
+def _validate_preset_params(params: dict[str, Any]) -> None:
+    for v in params.values():
+        if isinstance(v, str) and any(p in v.lower() for p in FORBIDDEN_QUANTIZED_PATTERNS):
+            raise HTTPException(status_code=400, detail=f"Quantized model setting '{v}' is forbidden.")
+
+
+@router.get("/generation-presets")
+async def list_generation_presets(mgr: StudioManager = Depends(get_manager)) -> list[dict[str, Any]]:
+    return mgr.db.list_generation_presets()
+
+
+@router.post("/generation-presets")
+async def create_generation_preset(
+    req: GenerationPresetSaveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    _validate_preset_params(req.params)
+    preset_id = f"gen_custom_{uuid.uuid4().hex[:10]}"
+    created = mgr.db.upsert_generation_preset(
+        preset_id=preset_id,
+        name=req.name.strip(),
+        description=req.description.strip(),
+        compatible_models=list(req.compatible_models),
+        params=req.params,
+    )
+    if req.set_as_default:
+        mgr.apply_settings_update(default_generation_preset_id=preset_id)
+    return created
+
+
+@router.put("/generation-presets/{preset_id}")
+async def update_generation_preset(
+    preset_id: str,
+    req: GenerationPresetSaveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    _validate_preset_params(req.params)
+    updated = mgr.db.upsert_generation_preset(
+        preset_id=preset_id,
+        name=req.name.strip(),
+        description=req.description.strip(),
+        compatible_models=list(req.compatible_models),
+        params=req.params,
+    )
+    if req.set_as_default:
+        mgr.apply_settings_update(default_generation_preset_id=preset_id)
+    return updated
+
+
+@router.delete("/generation-presets/{preset_id}")
+async def delete_generation_preset(
+    preset_id: str,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    deleted = mgr.db.delete_generation_preset(preset_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Generation preset not found")
+    mgr._broadcast_snapshot()
+    return {"ok": True, "id": preset_id}
+
+
+@router.post("/generation-presets/import")
+async def import_generation_presets(
+    req: GenerationPresetImportRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> list[dict[str, Any]]:
+    imported: list[dict[str, Any]] = []
+    for item in req.presets:
+        _validate_preset_params(item.params)
+        pid = f"gen_custom_{uuid.uuid4().hex[:10]}"
+        created = mgr.db.upsert_generation_preset(
+            preset_id=pid,
+            name=item.name.strip(),
+            description=item.description.strip(),
+            compatible_models=list(item.compatible_models),
+            params=item.params,
+        )
+        if item.set_as_default:
+            mgr.apply_settings_update(default_generation_preset_id=pid)
+        imported.append(created)
+    return imported
+
+
+# --- Asset Library & Collections ---
+@router.patch("/jobs/{job_id}")
+async def update_job_metadata(
+    job_id: str,
+    req: JobMetadataUpdateRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return mgr.update_job_library_metadata(
+            job_id,
+            display_name=req.display_name,
+            clear_display_name=req.clear_display_name,
+            is_favorite=req.is_favorite,
+            is_archived=req.is_archived,
+            collection_id=req.collection_id,
+            clear_collection=req.clear_collection,
+            asset_group_id=req.asset_group_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/jobs/{job_id}")
+async def delete_job_record(
+    job_id: str,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return mgr.delete_job_and_files(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/jobs/bulk")
+async def bulk_job_action(
+    req: BulkJobActionRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return mgr.bulk_job_action(req.job_ids, req.action, collection_id=req.collection_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_job_route(
+    job_id: str,
+    req: RetryJobRequest | None = Body(default=None),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return await mgr.retry_job_as_new_version(job_id, enqueue=bool(req.enqueue if req else True))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/library/storage")
+async def get_library_storage(mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    return mgr.get_library_storage_summary()
+
+
+@router.post("/library/cleanup")
+async def cleanup_failed_cancelled(mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    return mgr.cleanup_failed_cancelled_jobs()
+
+
+@router.get("/collections")
+async def list_collections(mgr: StudioManager = Depends(get_manager)) -> list[dict[str, Any]]:
+    return mgr.db.list_collections()
+
+
+@router.post("/collections")
+async def create_collection(
+    req: CollectionSaveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    col = mgr.db.create_collection(collection_id=f"col_{uuid.uuid4().hex[:8]}", name=req.name, color=req.color)
+    mgr._broadcast_snapshot()
+    return col
+
+
+@router.patch("/collections/{collection_id}")
+async def update_collection(
+    collection_id: str,
+    req: CollectionUpdateRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        col = mgr.db.update_collection(collection_id, name=req.name, color=req.color)
+        mgr._broadcast_snapshot()
+        return col
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/collections/{collection_id}")
+async def delete_collection(
+    collection_id: str,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    if not mgr.db.delete_collection(collection_id):
+        raise HTTPException(status_code=404, detail="Collection not found")
+    mgr._broadcast_snapshot()
+    return {"ok": True, "id": collection_id}
