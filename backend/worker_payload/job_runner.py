@@ -25,7 +25,12 @@ COMFY_WS = "ws://127.0.0.1:8188/ws"
 if str(SUPERVISOR_DIR) not in sys.path:
     sys.path.insert(0, str(SUPERVISOR_DIR))
 
-from workflow_builder import NODE_STAGE_LABELS, build_comfy_workflow  # noqa: E402
+from workflow_builder import (  # noqa: E402
+    NODE_STAGE_LABELS,
+    build_comfy_workflow,
+    build_direct3d_refine_workflow,
+    build_reprocess_workflow,
+)
 
 
 class EventJournal:
@@ -334,29 +339,76 @@ async def _run_job_async(job_file: Path) -> None:
         # 1. Restore required BF16 checkpoints
         ready_ckpts = await _ensure_checkpoints_on_vm(checkpoints, hf_token, journal, cancel_flag)
 
-        # 2. Place approved cutout in ComfyUI/input/
+        # 2. Place approved cutout (and optional multiview cutouts) in ComfyUI/input/
         comfy_in = COMFY_DIR / "input"
         comfy_in.mkdir(parents=True, exist_ok=True)
         input_name = f"{job_id}.png"
-        shutil.copy2(cutout_src, comfy_in / input_name)
+        if cutout_src.exists():
+            shutil.copy2(cutout_src, comfy_in / input_name)
+
+        extra_view_images: dict[str, str] = {}
+        for view_key, view_src_str in (spec.get("extra_view_paths") or {}).items():
+            if view_src_str and Path(view_src_str).exists():
+                vname = f"{job_id}_{view_key}.png"
+                shutil.copy2(Path(view_src_str), comfy_in / vname)
+                extra_view_images[view_key] = vname
 
         # 3. Query live ComfyUI /object_info and construct verified BF16 prompt graph
         object_info = await asyncio.to_thread(_comfy_request, "/object_info")
         output_prefix = f"3d/{job_id}"
-        unet_ckpt = "pixal3d_bf16.safetensors" if model_id == "pixal3d" else "trellis_2_bf16.safetensors"
+        workflow_mode = str(spec.get("workflow_mode") or "generate")
+        cache_dir = str(spec.get("source_cache_dir") or (job_dir / "cache"))
+
+        if model_id == "pixal3d_multiview":
+            unet_ckpt = "pixal3d_multiview_bf16.safetensors"
+        elif model_id == "pixal3d":
+            unet_ckpt = "pixal3d_bf16.safetensors"
+        else:
+            unet_ckpt = "trellis_2_bf16.safetensors"
+
         telemetry_path.write_text(
-            json.dumps({"diffusion_checkpoint": unet_ckpt, "model_id": model_id}, indent=2),
+            json.dumps(
+                {
+                    "diffusion_checkpoint": unet_ckpt,
+                    "model_id": model_id,
+                    "workflow_mode": workflow_mode,
+                    "geometry_profile": params.get("geometry_profile", "default"),
+                },
+                indent=2,
+            ),
             encoding="utf-8",
         )
 
-        prompt_graph = build_comfy_workflow(
-            model_id=model_id,
-            input_image_name=input_name,
-            output_prefix=output_prefix,
-            telemetry_path=str(telemetry_path),
-            params=params,
-            object_info=object_info,
-        )
+        if workflow_mode == "reprocess":
+            prompt_graph = build_reprocess_workflow(
+                cache_dir=cache_dir,
+                output_prefix=output_prefix,
+                telemetry_path=str(telemetry_path),
+                params=params,
+                object_info=object_info,
+            )
+        elif workflow_mode == "direct3d_refine":
+            prompt_graph = build_direct3d_refine_workflow(
+                cache_dir=cache_dir,
+                input_image_name=input_name,
+                output_prefix=output_prefix,
+                telemetry_path=str(telemetry_path),
+                params=params,
+                object_info=object_info,
+                start_resolution=int(params.get("direct3d_start_resolution", 1024)),
+                upsample_1536=bool(params.get("direct3d_upsample_1536", False)),
+            )
+        else:
+            prompt_graph = build_comfy_workflow(
+                model_id=model_id,
+                input_image_name=input_name,
+                output_prefix=output_prefix,
+                telemetry_path=str(telemetry_path),
+                params=params,
+                object_info=object_info,
+                extra_view_images=extra_view_images or None,
+                cache_dir=cache_dir,
+            )
 
         client_id = f"openmesh_{job_id}"
         state = journal.load_state()
@@ -598,11 +650,17 @@ def cmd_cancel(job_id: str) -> dict[str, Any]:
 
 def cmd_health() -> dict[str, Any]:
     comfy_ok = False
-    try:
-        _comfy_request("/system_stats", timeout=3.0)
-        comfy_ok = True
-    except Exception:
-        comfy_ok = False
+    comfy_error: str | None = None
+    for attempt in range(2):
+        try:
+            _comfy_request("/system_stats", timeout=8.0)
+            comfy_ok = True
+            comfy_error = None
+            break
+        except Exception as exc:
+            comfy_error = str(exc) or type(exc).__name__
+            if attempt == 0:
+                time.sleep(0.5)
 
     hw = _probe_hw()
     cached_models = []
@@ -613,6 +671,7 @@ def cmd_health() -> dict[str, Any]:
 
     return {
         "comfy_healthy": comfy_ok,
+        "comfy_error": comfy_error,
         "hardware": hw,
         "cached_models": sorted(cached_models),
     }

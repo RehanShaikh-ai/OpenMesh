@@ -1,70 +1,281 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Dices,
+  Download,
+  Edit3,
   ImagePlus,
-  Layers,
   Loader2,
   Play,
   RotateCcw,
-  Scissors,
-  Sparkles,
+  Save,
+  SlidersHorizontal,
+  Star,
+  Trash2,
+  Upload,
+  X,
   XCircle,
 } from "lucide-react";
 import { studioApi } from "../api";
 import {
-  MAX_QUALITY_DEFAULTS,
+  ALL_MODELS,
+  BUILTIN_GENERATION_PRESETS,
+  isGenerationPresetModified,
+  sanitizeGenerationParams,
+  validateGenerationPresetForModel,
+} from "../generation/presets";
+import { MultiviewSetupPanel, type StagedMvFiles } from "./MultiviewSetupPanel";
+import {
+  type AlphaMode,
   type BgMode,
   type GenerationParams,
+  type GenerationPresetRecord,
+  type GeometryProfile,
   type JobRecord,
   type ModelId,
   type RuntimeState,
 } from "../types";
 
 interface Props {
+  open: boolean;
+  onClose: () => void;
   jobs: JobRecord[];
   runtime: RuntimeState;
   activeReviewJob: JobRecord | null;
+  model: ModelId;
+  params: GenerationParams;
+  randomSeed: boolean;
+  activeGenPresetId: string | null;
+  customGenPresets: GenerationPresetRecord[];
+  defaultGenPresetId: string | null;
+  onChangeModel: (model: ModelId) => void;
+  onChangeParams: (next: GenerationParams) => void;
+  onChangeRandomSeed: (val: boolean) => void;
+  onSelectGenPreset: (preset: GenerationPresetRecord) => void;
+  onPresetsChanged: () => Promise<void>;
+  onSetDefaultGenPreset: (presetId: string | null) => Promise<void>;
   onSelectJob: (jobId: string) => void;
   onRefresh: () => Promise<void>;
   onError: (msg: string) => void;
 }
 
+const TOKEN_PRESETS = [49152, 65536, 98304, 131072, 196608, 262144];
+
 export const CreateAndQueuePanel: React.FC<Props> = ({
+  open,
+  onClose,
   jobs,
   runtime,
   activeReviewJob,
+  model,
+  params,
+  randomSeed,
+  activeGenPresetId,
+  customGenPresets,
+  defaultGenPresetId,
+  onChangeModel,
+  onChangeParams,
+  onChangeRandomSeed,
+  onSelectGenPreset,
+  onPresetsChanged,
+  onSetDefaultGenPreset,
   onSelectJob,
   onRefresh,
   onError,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [model, setModel] = useState<ModelId>("pixal3d");
+  const importPresetRef = useRef<HTMLInputElement | null>(null);
   const [bgMode, setBgMode] = useState<BgMode>("auto");
-  const [randomSeed, setRandomSeed] = useState(true);
-  const [params, setParams] = useState<GenerationParams>({ ...MAX_QUALITY_DEFAULTS });
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [cutoutViewMode, setCutoutViewMode] = useState<"cutout" | "source" | "split">("split");
   const [uploading, setUploading] = useState(false);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [mvFiles, setMvFiles] = useState<StagedMvFiles>({});
 
-  const isModifiedQuality =
-    params.resolution !== 1536 ||
-    params.texture_size !== 4096 ||
-    params.max_num_tokens !== 49152 ||
-    params.target_faces !== 1_000_000 ||
-    !params.bake_normal_map ||
-    !params.bake_ao_map;
+  const [presetActionMode, setPresetActionMode] = useState<"save_as" | "rename" | null>(null);
+  const [presetNameDraft, setPresetNameDraft] = useState("");
+  const [presetDescDraft, setPresetDescDraft] = useState("");
+  const [presetAsDefaultDraft, setPresetAsDefaultDraft] = useState(false);
+  const [presetBusy, setPresetBusy] = useState(false);
 
-  const effectiveParams = (): GenerationParams => ({
+  const allPresets = useMemo(
+    () => [...BUILTIN_GENERATION_PRESETS, ...customGenPresets],
+    [customGenPresets]
+  );
+  const activePreset = useMemo(
+    () => allPresets.find((p) => p.id === activeGenPresetId) || null,
+    [allPresets, activeGenPresetId]
+  );
+
+  const isModified = useMemo(
+    () => isGenerationPresetModified(params, activePreset, randomSeed),
+    [params, activePreset, randomSeed]
+  );
+
+  const compatibility = useMemo(
+    () => validateGenerationPresetForModel(model, params, activePreset),
+    [model, params, activePreset]
+  );
+
+  if (!open) return null;
+
+  const setModel = (m: ModelId) => onChangeModel(m);
+  const setParams = (next: GenerationParams) => onChangeParams(next);
+  const setRandomSeed = (val: boolean) => onChangeRandomSeed(val);
+
+  const effectiveParams = (): GenerationParams & Record<string, unknown> => ({
     ...params,
     seed: randomSeed ? Math.floor(Math.random() * 2_147_483_647) : params.seed,
+    _preset_id: activePreset?.id ?? null,
+    _preset_name: activePreset?.name ?? "Custom",
+    _preset_modified: isModified,
   });
+
+  const handleSaveAsOrRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = presetNameDraft.trim();
+    if (!trimmed) return;
+    setPresetBusy(true);
+    try {
+      const cleanParams = sanitizeGenerationParams(params);
+      if (presetActionMode === "rename" && activePreset && !activePreset.builtin) {
+        const updated = await studioApi.updateGenerationPreset(activePreset.id, {
+          name: trimmed,
+          description: presetDescDraft.trim(),
+          compatible_models: activePreset.compatible_models || ALL_MODELS,
+          params: cleanParams,
+          set_as_default: presetAsDefaultDraft,
+        });
+        await onPresetsChanged();
+        onSelectGenPreset(updated);
+      } else {
+        const created = await studioApi.createGenerationPreset({
+          name: trimmed,
+          description: presetDescDraft.trim(),
+          compatible_models: ALL_MODELS,
+          params: cleanParams,
+          set_as_default: presetAsDefaultDraft,
+        });
+        await onPresetsChanged();
+        onSelectGenPreset(created);
+      }
+      setPresetActionMode(null);
+      setPresetNameDraft("");
+      setPresetDescDraft("");
+      setPresetAsDefaultDraft(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPresetBusy(false);
+    }
+  };
+
+  const handleUpdateCustomPreset = async () => {
+    if (!activePreset || activePreset.builtin) return;
+    setPresetBusy(true);
+    try {
+      const updated = await studioApi.updateGenerationPreset(activePreset.id, {
+        name: activePreset.name,
+        description: activePreset.description,
+        compatible_models: activePreset.compatible_models || ALL_MODELS,
+        params: sanitizeGenerationParams(params),
+      });
+      await onPresetsChanged();
+      onSelectGenPreset(updated);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPresetBusy(false);
+    }
+  };
+
+  const handleDuplicatePreset = async () => {
+    const baseName = activePreset ? `${activePreset.name} Copy` : "Custom Preset";
+    setPresetBusy(true);
+    try {
+      const created = await studioApi.createGenerationPreset({
+        name: baseName,
+        description: activePreset?.description || "",
+        compatible_models: activePreset?.compatible_models || ALL_MODELS,
+        params: sanitizeGenerationParams(params),
+      });
+      await onPresetsChanged();
+      onSelectGenPreset(created);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPresetBusy(false);
+    }
+  };
+
+  const handleDeletePreset = async () => {
+    if (!activePreset || activePreset.builtin) return;
+    setPresetBusy(true);
+    try {
+      await studioApi.deleteGenerationPreset(activePreset.id);
+      await onPresetsChanged();
+      const fallback = BUILTIN_GENERATION_PRESETS.find((p) => p.id === "maximum_quality") || BUILTIN_GENERATION_PRESETS[0];
+      onSelectGenPreset(fallback);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPresetBusy(false);
+    }
+  };
+
+  const handleExportPresetsJson = () => {
+    const payload = activePreset && !activePreset.builtin ? [activePreset] : customGenPresets.length ? customGenPresets : [activePreset || BUILTIN_GENERATION_PRESETS[2]];
+    const blob = new Blob([JSON.stringify({ presets: payload }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "openmesh_generation_presets.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportPresetsJson = async (file: File | undefined) => {
+    if (!file) return;
+    setPresetBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed.presets) ? parsed.presets : [parsed];
+      const normalized = list
+        .filter((item: unknown) => item && typeof item === "object")
+        .map((item: Record<string, unknown>) => ({
+          name: String(item.name || "Imported Preset").slice(0, 80),
+          description: String(item.description || "").slice(0, 240),
+          compatible_models: Array.isArray(item.compatible_models)
+            ? (item.compatible_models as ModelId[])
+            : ALL_MODELS,
+          params: sanitizeGenerationParams((item.params || item) as Record<string, unknown>),
+          set_as_default: Boolean(item.set_as_default),
+        }));
+      if (normalized.length === 0) throw new Error("No valid presets found in JSON file.");
+      const imported = await studioApi.importGenerationPresets(normalized);
+      await onPresetsChanged();
+      if (imported[0]) onSelectGenPreset(imported[0]);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPresetBusy(false);
+      if (importPresetRef.current) importPresetRef.current.value = "";
+    }
+  };
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    if (model === "pixal3d_multiview") {
+      setMvFiles((prev) => ({ ...prev, front: files[0] }));
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setUploading(true);
     try {
       for (const f of Array.from(files)) {
@@ -77,6 +288,26 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleUploadMultiview = async () => {
+    if (!mvFiles.front) return;
+    setUploading(true);
+    try {
+      const created = await studioApi.uploadMultiview(
+        mvFiles.front,
+        { left: mvFiles.left, back: mvFiles.back, right: mvFiles.right },
+        bgMode,
+        effectiveParams()
+      );
+      setMvFiles({});
+      onSelectJob(created.id);
+      await onRefresh();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -122,457 +353,856 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   };
 
   const pendingOrActiveQueue = jobs.filter((j) =>
-    ["CUTOUT_PROCESSING", "AWAITING_CUTOUT_APPROVAL", "QUEUED", "PREPARING_MODELS", "RUNNING", "TRANSFERRING_GLB", "VALIDATING"].includes(
-      j.status
-    )
+    [
+      "CUTOUT_PROCESSING",
+      "AWAITING_CUTOUT_APPROVAL",
+      "QUEUED",
+      "PREPARING_MODELS",
+      "RUNNING",
+      "TRANSFERRING_GLB",
+      "VALIDATING",
+    ].includes(j.status)
   );
 
   return (
-    <aside className="left-rail">
-      {/* 1. Upload Reference Image */}
-      <div className="panel-section">
-        <div className="section-label">1. Reference Image & Local Cutout</div>
-        <div
-          className="dropzone"
-          onClick={() => fileInputRef.current?.click()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            void handleFiles(e.dataTransfer.files);
-          }}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            multiple
-            hidden
-            onChange={(e) => void handleFiles(e.target.files)}
-          />
-          {uploading ? (
-            <Loader2 size={22} className="spin" />
-          ) : (
-            <ImagePlus size={22} className="accent-icon" />
-          )}
-          <div className="dropzone-title">
-            {uploading ? "Uploading & extracting cutout..." : "Drop image(s) or click to upload"}
-          </div>
-          <div className="muted-xs">
-            Runs BiRefNet locally on CPU ($0 GPU cost). Transparent PNGs auto-skip matting.
-          </div>
-        </div>
-
-        <div className="bg-mode-bar">
-          <span className="muted-xs">Background:</span>
-          {(["auto", "force", "skip"] as BgMode[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              className={`chip-btn ${
-                (activeReviewJob ? activeReviewJob.bg_mode : bgMode) === m ? "chip-active" : ""
-              }`}
-              onClick={() => {
-                if (
-                  activeReviewJob &&
-                  ["AWAITING_CUTOUT_APPROVAL", "FAILED"].includes(activeReviewJob.status)
-                ) {
-                  void handleReprocessCutout(activeReviewJob, m);
-                } else {
-                  setBgMode(m);
-                }
-              }}
-            >
-              {m === "auto" ? "Auto" : m === "force" ? "Force BiRefNet" : "Skip"}
-            </button>
-          ))}
-        </div>
+    <aside className="side-drawer drawer-left" aria-label="Create and Queue">
+      <div className="drawer-header">
+        <span className="drawer-title">Create &amp; Queue</span>
+        <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Create drawer">
+          <X size={15} />
+        </button>
       </div>
 
-      {/* Cutout Review Card before Inference */}
-      {activeReviewJob &&
-        ["CUTOUT_PROCESSING", "AWAITING_CUTOUT_APPROVAL", "FAILED", "FAILED_OOM"].includes(
-          activeReviewJob.status
-        ) && (
-          <div className="panel-section cutout-review-card">
-            <div className="row-between">
-              <span className="section-label">
-                <Scissors size={13} /> Cutout Preview — {activeReviewJob.source_filename}
-              </span>
-              <div className="seg-mini">
-                {(["split", "cutout", "source"] as const).map((v) => (
-                  <button
-                    key={v}
-                    className={cutoutViewMode === v ? "active" : ""}
-                    onClick={() => setCutoutViewMode(v)}
-                  >
-                    {v}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {activeReviewJob.status === "CUTOUT_PROCESSING" ? (
-              <div className="cutout-loading">
-                <Loader2 size={20} className="spin" />
-                <span>{activeReviewJob.stage_detail || "Running local CPU BiRefNet..."}</span>
-              </div>
+      <div className="drawer-scroll">
+        {/* Reference Upload & Cutout Mode */}
+        <section className="drawer-section">
+          <div className="section-heading">Reference Input</div>
+          <div
+            className="dropzone"
+            onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              void handleFiles(e.dataTransfer.files);
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              hidden
+              onChange={(e) => void handleFiles(e.target.files)}
+            />
+            {uploading ? (
+              <Loader2 size={18} className="spin" />
             ) : (
-              <>
-                <div className={`cutout-compare-grid mode-${cutoutViewMode}`}>
-                  {(cutoutViewMode === "source" || cutoutViewMode === "split") && (
-                    <div className="img-frame">
-                      <img
-                        src={`/api/jobs/${activeReviewJob.id}/source-image?t=${activeReviewJob.updated_at}`}
-                        alt="Original"
-                      />
-                      <span className="img-tag">Original</span>
-                    </div>
-                  )}
-                  {(cutoutViewMode === "cutout" || cutoutViewMode === "split") &&
-                    activeReviewJob.cutout_image_path && (
-                      <div className="img-frame checkerboard">
+              <ImagePlus size={18} className="muted-icon" />
+            )}
+            <div className="dropzone-title">
+              {uploading
+                ? "Processing cutout…"
+                : model === "pixal3d_multiview"
+                ? mvFiles.front
+                  ? `Front: ${mvFiles.front.name}`
+                  : "Select Front view (then optional Left/Back/Right)"
+                : "Drop image or click to upload"}
+            </div>
+            <div className="muted-xs">Local CPU BiRefNet ($0 GPU). Transparent PNGs preserved.</div>
+          </div>
+
+          {model === "pixal3d_multiview" && (
+            <MultiviewSetupPanel
+              stagedFiles={mvFiles}
+              onChangeStagedFiles={setMvFiles}
+              uploading={uploading}
+              onUploadMultiview={handleUploadMultiview}
+              activeReviewJob={activeReviewJob}
+              onRefresh={onRefresh}
+              onError={onError}
+            />
+          )}
+
+          <div className="inline-field-row">
+            <span className="muted-xs">Background</span>
+            <div className="seg-group">
+              {(["auto", "force", "skip"] as BgMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`seg-btn ${
+                    (activeReviewJob ? activeReviewJob.bg_mode : bgMode) === m ? "active" : ""
+                  }`}
+                  onClick={() => {
+                    if (
+                      activeReviewJob &&
+                      ["AWAITING_CUTOUT_APPROVAL", "FAILED"].includes(activeReviewJob.status)
+                    ) {
+                      void handleReprocessCutout(activeReviewJob, m);
+                    } else {
+                      setBgMode(m);
+                    }
+                  }}
+                >
+                  {m === "auto" ? "Auto" : m === "force" ? "BiRefNet" : "Skip"}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Cutout Review before GPU Inference */}
+        {activeReviewJob &&
+          ["CUTOUT_PROCESSING", "AWAITING_CUTOUT_APPROVAL", "FAILED", "FAILED_OOM"].includes(
+            activeReviewJob.status
+          ) && (
+            <section className="drawer-section">
+              <div className="row-between">
+                <span className="section-heading">Cutout Review</span>
+                <div className="seg-group">
+                  {(["split", "cutout", "source"] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className={`seg-btn ${cutoutViewMode === v ? "active" : ""}`}
+                      onClick={() => setCutoutViewMode(v)}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {activeReviewJob.status === "CUTOUT_PROCESSING" ? (
+                <div className="cutout-loading">
+                  <Loader2 size={16} className="spin" />
+                  <span>{activeReviewJob.stage_detail || "Running local BiRefNet…"}</span>
+                </div>
+              ) : (
+                <>
+                  <div className={`cutout-compare-grid mode-${cutoutViewMode}`}>
+                    {(cutoutViewMode === "source" || cutoutViewMode === "split") && (
+                      <div className="img-frame">
                         <img
-                          src={`/api/jobs/${activeReviewJob.id}/cutout-image?t=${activeReviewJob.updated_at}`}
-                          alt="Cutout"
+                          src={`/api/jobs/${activeReviewJob.id}/source-image?t=${activeReviewJob.updated_at}`}
+                          alt="Original"
                         />
-                        <span className="img-tag">Cutout</span>
+                        <span className="img-tag">Original</span>
                       </div>
                     )}
+                    {(cutoutViewMode === "cutout" || cutoutViewMode === "split") &&
+                      activeReviewJob.cutout_image_path && (
+                        <div className="img-frame checkerboard">
+                          <img
+                            src={`/api/jobs/${activeReviewJob.id}/cutout-image?t=${activeReviewJob.updated_at}`}
+                            alt="Cutout"
+                          />
+                          <span className="img-tag">Cutout</span>
+                        </div>
+                      )}
+                  </div>
+
+                  {activeReviewJob.stage_detail && (
+                    <div className="muted-xs">{activeReviewJob.stage_detail}</div>
+                  )}
+
+                  {activeReviewJob.error_message && (
+                    <div className="alert-error-sm">{activeReviewJob.error_message}</div>
+                  )}
+
+                  <div className="approve-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-block"
+                      disabled={!activeReviewJob.cutout_image_path || busyJobId === activeReviewJob.id}
+                      onClick={() => void handleApproveAndQueue(activeReviewJob, false)}
+                    >
+                      {busyJobId === activeReviewJob.id ? (
+                        <Loader2 size={14} className="spin" />
+                      ) : (
+                        <Check size={14} />
+                      )}
+                      {runtime.status === "ACTIVE_IDLE" || runtime.status === "ACTIVE_BUSY"
+                        ? "Approve & Generate 3D"
+                        : "Approve & Queue"}
+                    </button>
+
+                    {runtime.status === "DISCONNECTED" && activeReviewJob.cutout_image_path && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-block"
+                        disabled={busyJobId === activeReviewJob.id}
+                        onClick={() => void handleApproveAndQueue(activeReviewJob, true)}
+                      >
+                        <Play size={13} /> Approve, Connect L4 &amp; Run
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
+        {/* Model & Geometry Profile */}
+        <section className="drawer-section">
+          <div className="section-heading">Model &amp; Geometry Profile</div>
+          <div className="model-switch model-switch-3">
+            <button
+              type="button"
+              className={`model-opt ${model === "pixal3d" ? "selected" : ""}`}
+              onClick={() => setModel("pixal3d")}
+            >
+              <strong>Pixal3D</strong>
+              <span>Single-View · MoGe</span>
+            </button>
+            <button
+              type="button"
+              className={`model-opt ${model === "pixal3d_multiview" ? "selected" : ""}`}
+              onClick={() => setModel("pixal3d_multiview")}
+            >
+              <strong>Pixal3D MV</strong>
+              <span>1-4 Orbit Views</span>
+            </button>
+            <button
+              type="button"
+              className={`model-opt ${model === "trellis2" ? "selected" : ""}`}
+              onClick={() => setModel("trellis2")}
+            >
+              <strong>TRELLIS.2</strong>
+              <span>4B O-Voxel Flow</span>
+            </button>
+          </div>
+
+          <div className="inline-field-row">
+            <span className="muted-xs">Surface Profile</span>
+            <div className="seg-group">
+              {(
+                [
+                  ["default", "Default"],
+                  ["hard_surface", "Hard Surface"],
+                  ["organic", "Organic"],
+                ] as Array<[GeometryProfile, string]>
+              ).map(([prof, label]) => (
+                <button
+                  key={prof}
+                  type="button"
+                  className={`seg-btn ${(params.geometry_profile ?? "default") === prof ? "active" : ""}`}
+                  onClick={() => setParams({ ...params, geometry_profile: prof })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Collapsible Advanced Settings */}
+        <section className="drawer-section">
+          <button
+            type="button"
+            className="drawer-toggle"
+            onClick={() => setShowAdvanced((s) => !s)}
+          >
+            <span className="row-gap">
+              {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <SlidersHorizontal size={13} />
+              <span>Advanced Settings</span>
+            </span>
+            <span className={`mono-xs ${isModified ? "text-warn" : "muted-text"}`}>
+              {activePreset ? activePreset.name : "Custom"}
+              {isModified ? " · Modified" : ""}
+            </span>
+          </button>
+
+          {showAdvanced && (
+            <div className="advanced-drawer">
+              {/* Compact Generation Preset Selector (Separate from LookDev) */}
+              <div className="gen-preset-box">
+                <div className="row-between">
+                  <span className="gen-preset-label">Generation Preset</span>
+                  {isModified && <span className="badge-modified">Modified</span>}
+                </div>
+                <div className="gen-preset-select-row">
+                  <select
+                    className="select-sm"
+                    aria-label="Generation Preset"
+                    value={activeGenPresetId || ""}
+                    onChange={(e) => {
+                      const found = allPresets.find((p) => p.id === e.target.value);
+                      if (found) onSelectGenPreset(found);
+                    }}
+                  >
+                    <optgroup label="Built-in Presets">
+                      {BUILTIN_GENERATION_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {defaultGenPresetId === p.id ? `★ ${p.name}` : p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {customGenPresets.length > 0 && (
+                      <optgroup label="Custom Presets">
+                        {customGenPresets.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {defaultGenPresetId === p.id ? `★ ${p.name}` : p.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    className={`icon-btn-xs ${activePreset && defaultGenPresetId === activePreset.id ? "text-warn" : ""}`}
+                    disabled={!activePreset || presetBusy}
+                    title={
+                      activePreset && defaultGenPresetId === activePreset.id
+                        ? "Clear preferred default preset"
+                        : "Set selected preset as preferred default"
+                    }
+                    onClick={() => {
+                      if (!activePreset) return;
+                      const nextDef = defaultGenPresetId === activePreset.id ? null : activePreset.id;
+                      void onSetDefaultGenPreset(nextDef);
+                    }}
+                  >
+                    <Star size={13} fill={activePreset && defaultGenPresetId === activePreset.id ? "currentColor" : "none"} />
+                  </button>
                 </div>
 
-                {activeReviewJob.stage_detail && (
-                  <div className="muted-xs" style={{ marginTop: 6 }}>
-                    {activeReviewJob.stage_detail}
-                  </div>
-                )}
-
-                {activeReviewJob.error_message && (
-                  <div className="alert-error-sm">{activeReviewJob.error_message}</div>
-                )}
-
-                <div className="approve-actions">
-                  <button
-                    className="btn btn-primary btn-block"
-                    disabled={!activeReviewJob.cutout_image_path || busyJobId === activeReviewJob.id}
-                    onClick={() => void handleApproveAndQueue(activeReviewJob, false)}
-                  >
-                    {busyJobId === activeReviewJob.id ? (
-                      <Loader2 size={15} className="spin" />
-                    ) : (
-                      <Check size={15} />
-                    )}
-                    {runtime.status === "ACTIVE_IDLE" || runtime.status === "ACTIVE_BUSY"
-                      ? "Approve & Generate 3D"
-                      : "Approve & Add to FIFO Queue"}
-                  </button>
-
-                  {runtime.status === "DISCONNECTED" && activeReviewJob.cutout_image_path && (
+                <div className="gen-preset-actions">
+                  {activePreset && !activePreset.builtin && isModified && (
                     <button
-                      className="btn btn-secondary btn-block"
-                      disabled={busyJobId === activeReviewJob.id}
-                      onClick={() => void handleApproveAndQueue(activeReviewJob, true)}
+                      type="button"
+                      className="btn btn-primary btn-xxs"
+                      disabled={presetBusy}
+                      onClick={() => void handleUpdateCustomPreset()}
+                      title="Update selected custom preset with current parameters"
                     >
-                      <Play size={14} /> Approve, Connect L4 & Generate
+                      <Save size={11} /> Update
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xxs"
+                    disabled={presetBusy}
+                    onClick={() => {
+                      setPresetActionMode("save_as");
+                      setPresetNameDraft("");
+                      setPresetDescDraft("");
+                      setPresetAsDefaultDraft(false);
+                    }}
+                    title="Save current settings as a new custom preset"
+                  >
+                    <BookmarkPlus size={11} /> Save As
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xxs"
+                    disabled={presetBusy}
+                    onClick={() => void handleDuplicatePreset()}
+                    title="Duplicate preset"
+                  >
+                    <Copy size={11} /> Dup
+                  </button>
+                  {activePreset && !activePreset.builtin && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xxs"
+                        disabled={presetBusy}
+                        onClick={() => {
+                          setPresetActionMode("rename");
+                          setPresetNameDraft(activePreset.name);
+                          setPresetDescDraft(activePreset.description);
+                          setPresetAsDefaultDraft(defaultGenPresetId === activePreset.id);
+                        }}
+                        title="Rename custom preset"
+                      >
+                        <Edit3 size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xxs"
+                        disabled={presetBusy}
+                        onClick={() => void handleDeletePreset()}
+                        title="Delete custom preset"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xxs"
+                    onClick={handleExportPresetsJson}
+                    title="Export generation presets JSON"
+                  >
+                    <Download size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xxs"
+                    onClick={() => importPresetRef.current?.click()}
+                    title="Import generation presets JSON"
+                  >
+                    <Upload size={11} />
+                  </button>
+                  <input
+                    ref={importPresetRef}
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={(e) => void handleImportPresetsJson(e.target.files?.[0])}
+                  />
+                  {isModified && activePreset && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xxs"
+                      onClick={() => onSelectGenPreset(activePreset)}
+                      title="Revert settings to selected preset"
+                    >
+                      <RotateCcw size={11} /> Revert
                     </button>
                   )}
                 </div>
-              </>
-            )}
-          </div>
-        )}
 
-      {/* 2. Model Selection */}
-      <div className="panel-section">
-        <div className="section-label">2. 3D AI Model (Unquantized BF16)</div>
-        <div className="model-grid">
-          <button
-            type="button"
-            className={`model-card ${model === "pixal3d" ? "selected" : ""}`}
-            onClick={() => setModel("pixal3d")}
-          >
-            <div className="row-between">
-              <strong>Pixal3D</strong>
-              <span className="tag-default">Default</span>
-            </div>
-            <p>Pixel-aligned 3D back-projection + MoGe-2 camera FoV + 4K PBR</p>
-          </button>
+                {presetActionMode && (
+                  <form className="gen-preset-form" onSubmit={(e) => void handleSaveAsOrRename(e)}>
+                    <input
+                      type="text"
+                      className="input-sm"
+                      placeholder="Preset name (e.g. Amanah)"
+                      value={presetNameDraft}
+                      onChange={(e) => setPresetNameDraft(e.target.value)}
+                      maxLength={64}
+                      autoFocus
+                    />
+                    <input
+                      type="text"
+                      className="input-sm"
+                      placeholder="Optional description"
+                      value={presetDescDraft}
+                      onChange={(e) => setPresetDescDraft(e.target.value)}
+                      maxLength={160}
+                    />
+                    <label className="checkbox-row-sm">
+                      <input
+                        type="checkbox"
+                        checked={presetAsDefaultDraft}
+                        onChange={(e) => setPresetAsDefaultDraft(e.target.checked)}
+                      />
+                      <span>Set as preferred default</span>
+                    </label>
+                    <div className="inline-actions">
+                      <button type="submit" className="btn btn-primary btn-xxs" disabled={!presetNameDraft.trim() || presetBusy}>
+                        {presetActionMode === "rename" ? "Save Name" : "Save Preset"}
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-xxs" onClick={() => setPresetActionMode(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
 
-          <button
-            type="button"
-            className={`model-card ${model === "trellis2" ? "selected" : ""}`}
-            onClick={() => setModel("trellis2")}
-          >
-            <div className="row-between">
-              <strong>TRELLIS.2</strong>
-              <span className="tag-alt">4B Flow</span>
-            </div>
-            <p>Microsoft 4B O-Voxel structured latent cascade + 4K PBR</p>
-          </button>
-        </div>
-      </div>
-
-      {/* 3. Collapsible Advanced Generation Settings */}
-      <div className="panel-section">
-        <button
-          type="button"
-          className="drawer-toggle"
-          onClick={() => setShowAdvanced((s) => !s)}
-        >
-          <span className="row-gap">
-            {showAdvanced ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-            <Sparkles size={14} />
-            Generation Settings
-          </span>
-          <span className={`pill ${isModifiedQuality ? "pill-warn" : "pill-ok"}`}>
-            {isModifiedQuality ? "Custom" : "Max Quality (1536 / 4K / 1M)"}
-          </span>
-        </button>
-
-        {showAdvanced && (
-          <div className="advanced-drawer">
-            <div className="form-grid-2">
-              <label>
-                <span>Geometry Resolution</span>
-                <select
-                  className="select-sm"
-                  value={params.resolution}
-                  onChange={(e) => setParams({ ...params, resolution: Number(e.target.value) })}
-                >
-                  <option value={1536}>1536 (Maximum)</option>
-                  <option value={1280}>1280</option>
-                  <option value={1024}>1024</option>
-                </select>
-              </label>
-
-              <label>
-                <span>PBR Texture Resolution</span>
-                <select
-                  className="select-sm"
-                  value={params.texture_size}
-                  onChange={(e) => setParams({ ...params, texture_size: Number(e.target.value) })}
-                >
-                  <option value={4096}>4096 (4K Master)</option>
-                  <option value={2048}>2048 (2K)</option>
-                  <option value={1024}>1024 (1K)</option>
-                </select>
-              </label>
-
-              <label>
-                <span>Sparse Token Budget</span>
-                <input
-                  type="number"
-                  className="input-sm"
-                  step={1024}
-                  min={8192}
-                  max={131072}
-                  value={params.max_num_tokens}
-                  onChange={(e) => setParams({ ...params, max_num_tokens: Number(e.target.value) })}
-                />
-              </label>
-
-              <label>
-                <span>Master Mesh Target Faces</span>
-                <input
-                  type="number"
-                  className="input-sm"
-                  step={50000}
-                  min={50000}
-                  max={5000000}
-                  value={params.target_faces}
-                  onChange={(e) => setParams({ ...params, target_faces: Number(e.target.value) })}
-                />
-              </label>
-
-              <label>
-                <span>Structure Steps / CFG</span>
-                <div className="split-inputs">
-                  <input
-                    type="number"
-                    className="input-sm"
-                    min={4}
-                    max={50}
-                    value={params.structure_steps}
-                    onChange={(e) => setParams({ ...params, structure_steps: Number(e.target.value) })}
-                  />
-                  <input
-                    type="number"
-                    className="input-sm"
-                    step={0.5}
-                    value={params.structure_cfg}
-                    onChange={(e) => setParams({ ...params, structure_cfg: Number(e.target.value) })}
-                  />
-                </div>
-              </label>
-
-              <label>
-                <span>512 Shape Steps / CFG</span>
-                <div className="split-inputs">
-                  <input
-                    type="number"
-                    className="input-sm"
-                    min={4}
-                    max={50}
-                    value={params.shape_512_steps}
-                    onChange={(e) => setParams({ ...params, shape_512_steps: Number(e.target.value) })}
-                  />
-                  <input
-                    type="number"
-                    className="input-sm"
-                    step={0.5}
-                    value={params.shape_512_cfg}
-                    onChange={(e) => setParams({ ...params, shape_512_cfg: Number(e.target.value) })}
-                  />
-                </div>
-              </label>
-
-              <label>
-                <span>1536 HR Steps / CFG</span>
-                <div className="split-inputs">
-                  <input
-                    type="number"
-                    className="input-sm"
-                    min={4}
-                    max={50}
-                    value={params.shape_hr_steps}
-                    onChange={(e) => setParams({ ...params, shape_hr_steps: Number(e.target.value) })}
-                  />
-                  <input
-                    type="number"
-                    className="input-sm"
-                    step={0.5}
-                    value={params.shape_hr_cfg}
-                    onChange={(e) => setParams({ ...params, shape_hr_cfg: Number(e.target.value) })}
-                  />
-                </div>
-              </label>
-
-              <label>
-                <span>Texture Steps / Remesh</span>
-                <div className="split-inputs">
-                  <input
-                    type="number"
-                    className="input-sm"
-                    min={4}
-                    max={50}
-                    value={params.texture_steps}
-                    onChange={(e) => setParams({ ...params, texture_steps: Number(e.target.value) })}
-                  />
-                  <input
-                    type="number"
-                    className="input-sm"
-                    step={64}
-                    min={256}
-                    max={1024}
-                    value={params.remesh_resolution}
-                    onChange={(e) => setParams({ ...params, remesh_resolution: Number(e.target.value) })}
-                  />
-                </div>
-              </label>
-            </div>
-
-            <div className="seed-row">
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={randomSeed}
-                  onChange={(e) => setRandomSeed(e.target.checked)}
-                />
-                <Dices size={14} />
-                <span>Random Seed</span>
-              </label>
-              {!randomSeed && (
-                <input
-                  type="number"
-                  className="input-sm"
-                  value={params.seed}
-                  onChange={(e) => setParams({ ...params, seed: Number(e.target.value) })}
-                />
-              )}
-            </div>
-
-            <div className="row-between" style={{ marginTop: 8 }}>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={params.bake_normal_map}
-                  onChange={(e) => setParams({ ...params, bake_normal_map: e.target.checked })}
-                />
-                <span>Bake Normal Map</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={params.bake_ao_map}
-                  onChange={(e) => setParams({ ...params, bake_ao_map: e.target.checked })}
-                />
-                <span>Bake AO Map</span>
-              </label>
-            </div>
-
-            {isModifiedQuality && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                style={{ marginTop: 8 }}
-                onClick={() => setParams({ ...MAX_QUALITY_DEFAULTS })}
-              >
-                <RotateCcw size={12} /> Restore Maximum Quality Defaults
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 4. FIFO Job Queue */}
-      <div className="panel-section queue-section">
-        <div className="row-between">
-          <span className="section-label">
-            <Layers size={13} /> FIFO Queue ({pendingOrActiveQueue.length})
-          </span>
-          {runtime.loaded_models.length > 0 && (
-            <span className="muted-xs">Warm: {runtime.loaded_models.join(", ")}</span>
-          )}
-        </div>
-
-        {pendingOrActiveQueue.length === 0 ? (
-          <div className="empty-queue muted-xs">
-            No pending jobs. Upload an image above to preview its cutout and queue 3D generation.
-          </div>
-        ) : (
-          <div className="queue-list">
-            {pendingOrActiveQueue.map((j) => (
-              <div
-                key={j.id}
-                className={`queue-item ${activeReviewJob?.id === j.id ? "selected" : ""}`}
-                onClick={() => onSelectJob(j.id)}
-              >
-                <img
-                  src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}`}
-                  alt={j.source_filename}
-                  className="queue-thumb checkerboard"
-                />
-                <div className="queue-meta">
-                  <div className="queue-name">{j.source_filename}</div>
-                  <div className="muted-xs">
-                    {j.model.toUpperCase()} • {j.stage}
+                {compatibility.warnings.length > 0 && (
+                  <div className="compat-warning-box" role="status">
+                    <AlertTriangle size={12} />
+                    <span>{compatibility.warnings.join(" ")}</span>
                   </div>
-                </div>
-                {["AWAITING_CUTOUT_APPROVAL", "QUEUED", "PREPARING_MODELS", "RUNNING"].includes(j.status) && (
-                  <button
-                    className="icon-btn-sm"
-                    title="Cancel job"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleCancel(j.id);
-                    }}
-                  >
-                    <XCircle size={15} />
-                  </button>
                 )}
               </div>
-            ))}
+              <div className="form-grid-2">
+                <label>
+                  <span>Geometry Grid</span>
+                  <select
+                    className="select-sm"
+                    value={params.resolution}
+                    onChange={(e) => setParams({ ...params, resolution: Number(e.target.value) })}
+                  >
+                    <option value={1536}>1536 (Maximum)</option>
+                    <option value={1280}>1280</option>
+                    <option value={1024}>1024</option>
+                  </select>
+                </label>
+
+                <label>
+                  <span>PBR Texture Size</span>
+                  <select
+                    className="select-sm"
+                    value={params.texture_size}
+                    onChange={(e) => setParams({ ...params, texture_size: Number(e.target.value) })}
+                  >
+                    <option value={4096}>4096 (4K)</option>
+                    <option value={2048}>2048 (2K)</option>
+                    <option value={1024}>1024 (1K)</option>
+                  </select>
+                </label>
+
+                <label>
+                  <span>Token Budget</span>
+                  <input
+                    type="number"
+                    className="input-sm"
+                    step={1024}
+                    min={8192}
+                    max={262144}
+                    value={params.max_num_tokens}
+                    onChange={(e) => setParams({ ...params, max_num_tokens: Number(e.target.value) })}
+                  />
+                </label>
+
+                <label>
+                  <span>Target Faces</span>
+                  <input
+                    type="number"
+                    className="input-sm"
+                    step={50000}
+                    min={50000}
+                    max={5000000}
+                    value={params.target_faces}
+                    onChange={(e) => setParams({ ...params, target_faces: Number(e.target.value) })}
+                  />
+                </label>
+              </div>
+
+              <div className="token-presets-row" aria-label="Token Budget Presets">
+                {TOKEN_PRESETS.map((tok) => (
+                  <button
+                    key={tok}
+                    type="button"
+                    className={`seg-btn ${params.max_num_tokens === tok ? "active" : ""}`}
+                    onClick={() => setParams({ ...params, max_num_tokens: tok })}
+                  >
+                    {Math.round(tok / 1024)}k
+                  </button>
+                ))}
+              </div>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={params.strict_resolution}
+                  onChange={(e) => setParams({ ...params, strict_resolution: e.target.checked })}
+                />
+                <span>Strict resolution (fail instead of stepping down)</span>
+              </label>
+
+              <div className="inline-field-row">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={params.preserve_alpha}
+                    onChange={(e) => setParams({ ...params, preserve_alpha: e.target.checked })}
+                  />
+                  <span>Preserve Alpha</span>
+                </label>
+                <select
+                  className="select-xs"
+                  disabled={!params.preserve_alpha}
+                  value={params.alpha_mode}
+                  onChange={(e) => setParams({ ...params, alpha_mode: e.target.value as AlphaMode })}
+                >
+                  <option value="AUTO">Auto</option>
+                  <option value="BLEND">Blend</option>
+                  <option value="MASK">Mask</option>
+                  <option value="OPAQUE">Opaque</option>
+                </select>
+              </div>
+
+              <div className="form-grid-2">
+                <label>
+                  <span>Structure Steps / CFG</span>
+                  <div className="split-inputs">
+                    <input
+                      type="number"
+                      className="input-sm"
+                      min={4}
+                      max={50}
+                      value={params.structure_steps}
+                      onChange={(e) =>
+                        setParams({ ...params, structure_steps: Number(e.target.value) })
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="input-sm"
+                      step={0.5}
+                      value={params.structure_cfg}
+                      onChange={(e) =>
+                        setParams({ ...params, structure_cfg: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </label>
+
+                <label>
+                  <span>512 Shape Steps / CFG</span>
+                  <div className="split-inputs">
+                    <input
+                      type="number"
+                      className="input-sm"
+                      min={4}
+                      max={50}
+                      value={params.shape_512_steps}
+                      onChange={(e) =>
+                        setParams({ ...params, shape_512_steps: Number(e.target.value) })
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="input-sm"
+                      step={0.5}
+                      value={params.shape_512_cfg}
+                      onChange={(e) =>
+                        setParams({ ...params, shape_512_cfg: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </label>
+
+                <label>
+                  <span>HR Shape Steps / CFG</span>
+                  <div className="split-inputs">
+                    <input
+                      type="number"
+                      className="input-sm"
+                      min={4}
+                      max={50}
+                      value={params.shape_hr_steps}
+                      onChange={(e) =>
+                        setParams({ ...params, shape_hr_steps: Number(e.target.value) })
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="input-sm"
+                      step={0.5}
+                      value={params.shape_hr_cfg}
+                      onChange={(e) =>
+                        setParams({ ...params, shape_hr_cfg: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </label>
+
+                <label>
+                  <span>Texture Steps / CFG</span>
+                  <div className="split-inputs">
+                    <input
+                      type="number"
+                      className="input-sm"
+                      min={4}
+                      max={50}
+                      value={params.texture_steps}
+                      onChange={(e) =>
+                        setParams({ ...params, texture_steps: Number(e.target.value) })
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="input-sm"
+                      step={0.5}
+                      value={params.texture_cfg}
+                      onChange={(e) =>
+                        setParams({ ...params, texture_cfg: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </label>
+
+                <label>
+                  <span>Remesh Res / AO Samples</span>
+                  <div className="split-inputs">
+                    <input
+                      type="number"
+                      className="input-sm"
+                      step={64}
+                      min={256}
+                      max={1024}
+                      value={params.remesh_resolution}
+                      onChange={(e) =>
+                        setParams({ ...params, remesh_resolution: Number(e.target.value) })
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="input-sm"
+                      step={16}
+                      min={16}
+                      max={128}
+                      value={params.ao_samples}
+                      onChange={(e) =>
+                        setParams({ ...params, ao_samples: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </label>
+              </div>
+
+              <div className="seed-row">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={randomSeed}
+                    onChange={(e) => setRandomSeed(e.target.checked)}
+                  />
+                  <Dices size={13} />
+                  <span>Random Seed</span>
+                </label>
+                {!randomSeed && (
+                  <input
+                    type="number"
+                    className="input-sm"
+                    value={params.seed}
+                    onChange={(e) => setParams({ ...params, seed: Number(e.target.value) })}
+                  />
+                )}
+              </div>
+
+              <div className="row-between">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={params.bake_normal_map}
+                    onChange={(e) => setParams({ ...params, bake_normal_map: e.target.checked })}
+                  />
+                  <span>Normal Map</span>
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={params.bake_ao_map}
+                    onChange={(e) => setParams({ ...params, bake_ao_map: e.target.checked })}
+                  />
+                  <span>AO Map</span>
+                </label>
+              </div>
+
+              <div className="form-grid-2">
+                <label>
+                  <span>UV Segmenter / Pad</span>
+                  <div className="split-inputs">
+                    <select
+                      className="select-sm"
+                      value={params.uv_segmenter ?? "pec"}
+                      onChange={(e) =>
+                        setParams({ ...params, uv_segmenter: e.target.value as "pec" | "adaptive" })
+                      }
+                    >
+                      <option value="pec">PEC (GPU)</option>
+                      <option value="adaptive">Adaptive</option>
+                    </select>
+                    <input
+                      type="number"
+                      className="input-sm"
+                      min={1}
+                      max={16}
+                      value={params.uv_padding ?? (params.geometry_profile === "hard_surface" ? 4 : 1)}
+                      onChange={(e) => setParams({ ...params, uv_padding: Number(e.target.value) })}
+                    />
+                  </div>
+                </label>
+
+                <label>
+                  <span>{model === "pixal3d_multiview" ? "MV FoV (°) / Crease" : "Crease Angle (°)"}</span>
+                  <div className="split-inputs">
+                    {model === "pixal3d_multiview" && (
+                      <input
+                        type="number"
+                        className="input-sm"
+                        min={0}
+                        max={120}
+                        step={1}
+                        value={params.multiview_fov ?? 20}
+                        onChange={(e) =>
+                          setParams({ ...params, multiview_fov: Number(e.target.value) })
+                        }
+                      />
+                    )}
+                    <input
+                      type="number"
+                      className="input-sm"
+                      min={0}
+                      max={180}
+                      step={5}
+                      value={params.crease_angle ?? (params.geometry_profile === "hard_surface" ? 40 : 180)}
+                      onChange={(e) => setParams({ ...params, crease_angle: Number(e.target.value) })}
+                    />
+                  </div>
+                </label>
+              </div>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={params.cache_intermediates ?? true}
+                  onChange={(e) => setParams({ ...params, cache_intermediates: e.target.checked })}
+                />
+                <span>Cache intermediate geometry/materials for zero-inference re-baking</span>
+              </label>
+
+              {isModified && activePreset && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => onSelectGenPreset(activePreset)}
+                >
+                  <RotateCcw size={12} /> Revert to {activePreset.name}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* FIFO Queue */}
+        <section className="drawer-section">
+          <div className="row-between">
+            <span className="section-heading">Queue ({pendingOrActiveQueue.length})</span>
+            {runtime.loaded_models.length > 0 && (
+              <span className="mono-xs muted-text">Warm: {runtime.loaded_models.join(", ")}</span>
+            )}
           </div>
-        )}
+
+          {pendingOrActiveQueue.length === 0 ? (
+            <div className="muted-xs">No active or queued jobs.</div>
+          ) : (
+            <div className="flat-list">
+              {pendingOrActiveQueue.map((j) => (
+                <div
+                  key={j.id}
+                  className={`flat-row ${activeReviewJob?.id === j.id ? "selected" : ""}`}
+                  onClick={() => onSelectJob(j.id)}
+                >
+                  <img
+                    src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}`}
+                    alt={j.source_filename}
+                    className="row-thumb checkerboard"
+                  />
+                  <div className="row-meta">
+                    <div className="row-title">{j.source_filename}</div>
+                    <div className="muted-xs">
+                      {j.model.toUpperCase()} · {j.stage}
+                    </div>
+                  </div>
+                  {["AWAITING_CUTOUT_APPROVAL", "QUEUED", "PREPARING_MODELS", "RUNNING"].includes(
+                    j.status
+                  ) && (
+                    <button
+                      type="button"
+                      className="icon-btn-xs"
+                      title="Cancel job"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleCancel(j.id);
+                      }}
+                    >
+                      <XCircle size={14} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </aside>
   );
