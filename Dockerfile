@@ -32,6 +32,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
+# Build zeux/meshoptimizer v1.3 shared library for local attribute-aware GLB simplification
+ARG MESHOPTIMIZER_VERSION=v1.3
+RUN mkdir -p /tmp/meshopt && \
+    curl -fsSL "https://github.com/zeux/meshoptimizer/archive/refs/tags/${MESHOPTIMIZER_VERSION}.tar.gz" \
+    | tar -xz -C /tmp/meshopt --strip-components=1 && \
+    g++ -O3 -fPIC -shared -I/tmp/meshopt/src /tmp/meshopt/src/*.cpp -o /usr/local/lib/libmeshoptimizer.so && \
+    ldconfig && \
+    rm -rf /tmp/meshopt
+
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 # Fetch exact verified ComfyUI v0.48.0 commit (96489a738aa2b10cf8505d63348543d5d9e0595a)
