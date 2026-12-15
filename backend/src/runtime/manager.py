@@ -169,8 +169,22 @@ class StudioManager:
         }
 
     # --- Lifecycle ---
+    def sweep_orphaned_temp_exports(self) -> int:
+        """Remove leftover _export_*.glb and _tmp_*.glb files from previous sessions."""
+        removed = 0
+        if self.paths.assets_dir.exists():
+            for p in list(self.paths.assets_dir.rglob("*")):
+                if p.is_file() and (p.name.startswith("_export_") or p.name.startswith("_tmp_")):
+                    try:
+                        p.unlink(missing_ok=True)
+                        removed += 1
+                    except OSError:
+                        pass
+        return removed
+
     async def start(self) -> None:
         self._stopping = False
+        self.sweep_orphaned_temp_exports()
         await self.reconcile_on_startup()
         self._bg_tasks = [
             asyncio.create_task(self._worker_loop(wid), name=f"worker_loop_{wid}")
@@ -2584,18 +2598,25 @@ class StudioManager:
             sort_keys=True,
         ).encode("utf-8")
         cache_hash = hashlib.sha256(sig_payload).hexdigest()[:12]
-        out_path = self.paths.assets_dir / job_id / f"_export_{variant}_{cache_hash}.glb"
+        job_assets_dir = self.paths.assets_dir / job_id
+        out_path = job_assets_dir / f"_export_{variant}_{cache_hash}.glb"
+        if job_assets_dir.exists():
+            for old in job_assets_dir.glob(f"_export_{variant}_*.glb"):
+                if old != out_path:
+                    old.unlink(missing_ok=True)
         if not out_path.exists():
             def _build_export() -> None:
                 cur_in = base_path
-                tmp_path = self.paths.assets_dir / job_id / f"_tmp_{cache_hash}.glb"
-                if transform_cfg is not None:
-                    apply_transform_to_glb(cur_in, tmp_path if look_cfg is not None else out_path, transform_cfg)
-                    cur_in = tmp_path
-                if look_cfg is not None:
-                    refine_glb_materials(cur_in, out_path, look_config_to_refine_options(look_cfg))
-                if tmp_path.exists():
-                    tmp_path.unlink(missing_ok=True)
+                tmp_path = job_assets_dir / f"_tmp_{cache_hash}.glb"
+                try:
+                    if transform_cfg is not None:
+                        apply_transform_to_glb(cur_in, tmp_path if look_cfg is not None else out_path, transform_cfg)
+                        cur_in = tmp_path
+                    if look_cfg is not None:
+                        refine_glb_materials(cur_in, out_path, look_config_to_refine_options(look_cfg))
+                finally:
+                    if tmp_path.exists():
+                        tmp_path.unlink(missing_ok=True)
 
             await asyncio.to_thread(_build_export)
 

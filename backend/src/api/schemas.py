@@ -237,3 +237,23 @@ class CollectionSaveRequest(BaseModel):
 class CollectionUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     color: str | None = Field(default=None, max_length=24)
+
+
+class StorageCleanupRequest(BaseModel):
+    actions: list[
+        Literal[
+            "temp_exports",
+            "duplicate_hf_cache",
+            "hf_logs",
+            "deduplicate_intermediates",
+            "expired_intermediates",
+        ]
+    ] = Field(
+        default_factory=lambda: [
+            "temp_exports",
+            "duplicate_hf_cache",
+            "hf_logs",
+            "deduplicate_intermediates",
+        ],
+        min_length=1,
+    )

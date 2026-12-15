@@ -41,9 +41,11 @@ from src.api.schemas import (
     RuntimeConnectRequest,
     RuntimeExtendRequest,
     SettingsUpdateRequest,
+    StorageCleanupRequest,
     TransparencyRepairRequest,
     WorkerConnectRequest,
 )
+from src.assets.storage_manager import cleanup_storage, get_storage_breakdown
 from src.assets.export_presets import (
     DEFAULT_MESHOPT_TARGET_ERROR,
     DEFAULT_SIMPLIFICATION_BACKEND,
@@ -538,6 +540,29 @@ async def cleanup_intermediate_cache(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/storage/breakdown")
+async def storage_breakdown(mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    return await asyncio.to_thread(get_storage_breakdown, mgr.paths, mgr.db)
+
+
+@router.post("/storage/cleanup")
+async def storage_cleanup(
+    req: StorageCleanupRequest = Body(default_factory=StorageCleanupRequest),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    active_ids = {j["id"] for j in mgr.db.get_inflight_jobs()}
+    res = await asyncio.to_thread(
+        cleanup_storage,
+        mgr.paths,
+        mgr.db,
+        actions=list(req.actions),
+        active_job_ids=active_ids,
+        intermediate_cache=mgr.intermediate_cache,
+    )
+    mgr._broadcast_snapshot()
+    return res
+
+
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
     try:
@@ -661,9 +686,17 @@ async def compare_job_variants(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def _safe_unlink_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 @router.get("/jobs/{job_id}/glb")
 async def download_glb(
     job_id: str,
+    background_tasks: BackgroundTasks,
     variant: str = Query(default="master"),
     download: bool = Query(default=False),
     apply_transform: bool = Query(default=False),
@@ -685,6 +718,8 @@ async def download_glb(
     headers = {"Cache-Control": "no-store"}
     if download:
         headers["Content-Disposition"] = f'attachment; filename="{dl_name}"'
+    if out_path.name.startswith("_export_"):
+        background_tasks.add_task(_safe_unlink_file, out_path)
     return FileResponse(str(out_path), media_type="model/gltf-binary", headers=headers)
 
 

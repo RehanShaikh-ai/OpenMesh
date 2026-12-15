@@ -11,6 +11,7 @@ dependencies = [
     "pydantic-settings>=2.6.0",
     "httpx>=0.28.0",
     "huggingface-hub>=0.27.0",
+    "hf-transfer>=0.1.8",
     "google-colab-cli>=0.1.0",
     "keyring>=25.5.0",
     "keyrings.alt>=5.0.2",
@@ -25,10 +26,26 @@ dependencies = [
     "pyyaml>=6.0.2",
     "psutil>=6.1.0",
     "filelock>=3.16.0",
+    "tqdm>=4.66.0",
+    "comfy-aimdo==0.6.2",
+    "comfy-kitchen==0.2.43",
+    "transformers>=4.50.3",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
+]
+comfy-remote = [
+    "aiohttp>=3.11.8",
+    "yarl>=1.18.0",
+    "torchsde",
+    "sentencepiece",
+    "alembic",
+    "SQLAlchemy>=2.0.0",
+    "av>=17.1.0",
+    "simpleeval>=1.0.0",
+    "blake3",
+    "spandrel",
 ]

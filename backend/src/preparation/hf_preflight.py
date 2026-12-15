@@ -248,4 +248,39 @@ class HuggingFaceManager:
             )
 
         tmp_dest.replace(dest_path)
+        self._cleanup_hf_hub_duplicate(cached_file, dest_path)
         return dest_path
+
+    def _cleanup_hf_hub_duplicate(self, cached_file: Path, dest_path: Path) -> None:
+        """Remove redundant hf_hub snapshot/blob copy once destination is SHA256-verified."""
+        hf_hub_root = (self.paths.cache_dir / "hf_hub").resolve()
+        try:
+            dest_stat = dest_path.stat()
+            resolved_blob = cached_file.resolve()
+            targets = [cached_file]
+            if resolved_blob != cached_file:
+                targets.append(resolved_blob)
+            for t in targets:
+                try:
+                    t_abs = t.resolve() if not t.is_symlink() else t.parent.resolve()
+                    if hf_hub_root not in t_abs.parents and t_abs != hf_hub_root:
+                        continue
+                    if not t.is_symlink() and t.exists() and t.stat().st_ino == dest_stat.st_ino:
+                        continue
+                    t.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            # Prune empty directories left in hf_hub
+            if hf_hub_root.exists():
+                for d in sorted(
+                    (p for p in hf_hub_root.rglob("*") if p.is_dir()),
+                    key=lambda p: len(p.parts),
+                    reverse=True,
+                ):
+                    try:
+                        if not any(d.iterdir()):
+                            d.rmdir()
+                    except OSError:
+                        pass
+        except OSError:
+            pass

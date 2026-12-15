@@ -1,5 +1,6 @@
 .git
 .venv
+backend/.venv
 node_modules
 frontend/node_modules
 frontend/dist
@@ -7,3 +8,9 @@ data
 **/__pycache__
 **/*.pyc
 .pytest_cache
+backend/.pytest_cache
+.impeccable
+.agents
+.interface-design
+PRODUCT.md
+DESIGN.md

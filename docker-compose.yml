@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runtime
     container_name: openmesh-studio
     ports:
       - "${STUDIO_PORT:-3000}:3000"
