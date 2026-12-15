@@ -1,15 +1,23 @@
 ---
-version: 1
+version: 2
 slug: "frontend-src-app-tsx"
 primary_target: "frontend/src/App.tsx"
-related_targets: []
+related_targets:
+  - "frontend/src/styles.css"
+  - "frontend/src/styles/tokens.css"
+  - "frontend/src/components/ui/WorkspaceTopBar.tsx"
+  - "frontend/src/components/ui/LeftWorkbench.tsx"
+  - "frontend/src/components/ui/RightInspector.tsx"
+  - "frontend/src/components/ui/WorkspaceOverlay.tsx"
+  - "frontend/src/components/ui/ExportDialog.tsx"
+  - "frontend/src/components/ui/DiagnosticsConsole.tsx"
 ---
 
 ## Direction contract
 
-- **THESIS:** OpenMesh Studio replaces five competing floating drawers with a single precision 3D workstation: one 48px Graphite top bar, an unobstructed `#101112` viewport, and one resizable, collapsible right inspector calibrated in Jade (`#73C7B2`) and Warm Sand (`#F2BB8D`).
-- **OWN-WORLD:** Graphite & Jade dark workbench (`#101112` viewport, `#18191B` inspector, `#232527` elevated controls, `#383B3E` crisp hairlines, `#E8E9E6` ink, `#909590` muted ink, `#73C7B2` jade focus/selection, `#F2BB8D` amber highlight) with 13–14px sentence-case controls, 4px spatial rhythm, and tabular monospace telemetry.
-- **STORY:** A creator lands directly in the 3D stage, checks active asset or worker status at a glance in the top bar, switches seamlessly across Create, Library, Refine, Export, Compute, and Settings in one right-hand inspector without losing camera angle or reference comparison, and keeps disk/GPU cost under control via clear storage and compute diagnostics.
-- **FIRST VIEWPORT:** Full-bleed `100vh` shell: 48px top workspace bar (brand + active asset switcher on left, 6 section tabs + live GPU status + inspector collapse toggle on right), dominant Three.js viewport occupying the full remaining canvas, and one `368px` right inspector docked flush along the right edge with a subtle drag-resize handle.
-- **FORM:** Direction A unified top workspace bar + single resizable, collapsible right inspector (`seed: none (pinned)` — "Direction A: unified top workspace bar with one resizable, collapsible right inspector" and "Graphite & Jade palette").
-- **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
+- **THESIS:** OpenMesh Studio pairs a Swiss Architectural Workbench with tactile Creative Interactive Controls inside a calibrated Graphite & Jade multi-zone workstation: left-docked `Create`, central `#101112` 3D stage, right-docked `Refine`, stage-preserving overlays (`Library` 4-column gallery, `Compute` and `Settings` 2-column workspaces), focused `Export` modal dialog, and a full-width resizable bottom diagnostics console.
+- **OWN-WORLD:** Graphite & Jade dark workbench (`#101112` viewport, `#18191b` panels, `#131416` inset wells, `#232527` elevated controls, `#2a2d30` hover, `#383b3e` hairlines, `#e8e9e6` ink, `#909590` muted ink, `#73c7b2` jade selection/action, `#f2bb8d` amber caution, `#e57a74` error) set in locally hosted `Sofia Sans SemiCondensed`, `Sofia Sans`, and `Sometype Mono`.
+- **STORY:** A creator lands in an unobstructed 3D stage with `Create` ready on the left and `Refine` on the right; switches effortlessly to `Library`, `Export`, `Compute`, or `Settings` while preserving WebGL camera/scene state underneath; adjusts LookDev with tactile `ScrubField` wells and 3D-lit sphere swatches; and diagnoses pipeline runs in the full-width bottom `DiagnosticsConsole`.
+- **FIRST VIEWPORT:** Full-bleed `100vh` shell (`48px` top bar desktop / `83px` 2-row top bar on `<= 720px` mobile), dominant WebGL stage flanked by collapsible drag-resizable `Create` (`352px`) and `Refine` (`384px`) panels, floating bottom inspection dock (`PBR`, `Clay`, `Wire`, `Maps`, `Alpha`, `Compare`), and collapsible `30px` -> `240px` bottom diagnostics rail.
+- **FORM:** Approved hybrid of Proposal 2 (Swiss Architectural Workbench) and Proposal 3 (Creative Interactive Controls), resolving critique findings `F1`–`F29` from `.impeccable/critique/2026-12-15T13-35-58Z__frontend-src-app-tsx.md`.
+- **FINISH:** Verified via `npm run build` (`tsc --noEmit && vite build`), `impeccable doctor`, `impeccable detect --json "frontend/src"`, and live Chrome DevTools inspection at `1440x900` and `390x844`.

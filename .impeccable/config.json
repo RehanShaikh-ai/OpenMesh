@@ -1,0 +1,27 @@
+{
+  "buildPath": "code",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "sofia sans",
+        "createdAt": "2026-12-15T13:24:23.211Z",
+        "reason": "Approved OpenMesh Studio UI font family"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "sofia sans semicondensed",
+        "createdAt": "2026-12-15T13:24:23.357Z",
+        "reason": "Approved OpenMesh Studio heading and navigation font family"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "sometype mono",
+        "createdAt": "2026-12-15T13:24:24.398Z",
+        "reason": "Approved OpenMesh Studio telemetry monospace font family"
+      }
+    ]
+  }
+}

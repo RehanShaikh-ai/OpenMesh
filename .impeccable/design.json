@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-15T16:40:00+05:30",
+  "generatedAt": "2026-12-15T20:00:00+05:30",
   "title": "Design System: OpenMesh Studio",
   "extensions": {
     "colorMeta": {
@@ -216,21 +216,21 @@
       }
     },
     "typographyMeta": {
-      "title": {
-        "displayName": "Inspector Title",
-        "purpose": "Section header titles and empty-state headings."
+      "heading": {
+        "displayName": "Workspace & Section Heading",
+        "purpose": "Sofia Sans SemiCondensed headings and top workspace navigation tabs."
       },
       "body": {
         "displayName": "Body Copy",
-        "purpose": "Explanatory hints, empty-state copy, and primary descriptions."
+        "purpose": "Sofia Sans explanatory copy and panel descriptions."
       },
       "control": {
         "displayName": "Control Text",
-        "purpose": "Interactive labels, tabs, buttons, selects, inputs, and disclosure triggers."
+        "purpose": "Sofia Sans interactive labels, buttons, selects, and disclosure triggers."
       },
       "label-mono": {
-        "displayName": "Tabular Mono Metric",
-        "purpose": "Mesh face counts, storage metrics, durations, coordinates, and job IDs."
+        "displayName": "Tabular Mono Telemetry",
+        "purpose": "Sometype Mono face counts, ScrubField values, XYZ transforms, storage metrics, and diagnostics logs."
       }
     },
     "shadows": [
@@ -269,7 +269,7 @@
       },
       {
         "name": "mobile",
-        "value": "640px"
+        "value": "720px"
       }
     ]
   },
@@ -278,94 +278,73 @@
       "name": "Workspace Top Bar",
       "kind": "nav",
       "refersTo": "topbar",
-      "description": "Single 48px unified studio header hosting the six workspace section tabs and live compute status.",
-      "html": "<header class=\"ds-topbar\"><span class=\"ds-brand\"><span class=\"ds-brand-mark\" aria-hidden=\"true\">OM</span><span class=\"ds-brand-name\">OpenMesh Studio</span></span><nav class=\"ds-nav\" aria-label=\"Workspace sections\"><button class=\"ds-tab is-active\" type=\"button\">Create</button><button class=\"ds-tab\" type=\"button\">Library</button><button class=\"ds-tab\" type=\"button\">Refine</button><button class=\"ds-tab\" type=\"button\">Export</button><button class=\"ds-tab\" type=\"button\">Compute</button><button class=\"ds-tab\" type=\"button\">Settings</button></nav><div class=\"ds-topbar-right\"><button class=\"ds-compute-chip\" type=\"button\"><span class=\"ds-dot\" aria-hidden=\"true\"></span><span>Compute: 1/3</span></button></div></header>",
-      "css": ".ds-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 48px; padding: 0 12px; background: var(--surface-panel, #18191b); border-bottom: 1px solid var(--border-default, #383b3e); color: var(--text-primary, #e8e9e6); font-family: \"IBM Plex Sans\", sans-serif; } .ds-brand { display: inline-flex; align-items: center; gap: 8px; } .ds-brand-mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; background: rgba(115, 199, 178, 0.16); border: 1px solid rgba(115, 199, 178, 0.42); color: #73c7b2; font-family: \"IBM Plex Mono\", monospace; font-size: 10px; font-weight: 600; } .ds-brand-name { font-size: 13px; font-weight: 600; white-space: nowrap; } .ds-nav { display: flex; align-items: center; gap: 2px; } .ds-tab { position: relative; height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #909590; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-tab:hover { color: #e8e9e6; background: #232527; } .ds-tab.is-active { color: #e8e9e6; background: #232527; border-color: rgba(232, 233, 230, 0.16); } .ds-tab.is-active::after { content: \"\"; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: #73c7b2; border-radius: 2px 2px 0 0; } .ds-tab:focus-visible, .ds-compute-chip:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; } .ds-compute-chip { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid #383b3e; background: #131416; color: #c5c9c4; font-size: 13px; cursor: pointer; } .ds-compute-chip:hover { background: #232527; color: #e8e9e6; } .ds-dot { width: 8px; height: 8px; border-radius: 999px; background: #73c7b2; }"
+      "description": "Single 48px desktop (83px 2-row mobile) studio header hosting pure typographic Sofia Sans SemiCondensed navigation tabs and live compute status.",
+      "html": "<header class=\"studio-topbar\"><span class=\"brand-name\">OpenMesh Studio</span><nav class=\"topbar-nav\" aria-label=\"Workspace sections\"><button class=\"topbar-nav-btn is-active\" type=\"button\">Create</button><button class=\"topbar-nav-btn\" type=\"button\">Refine</button><button class=\"topbar-nav-btn\" type=\"button\">Library</button><button class=\"topbar-nav-btn\" type=\"button\">Export</button><button class=\"topbar-nav-btn\" type=\"button\">Compute</button><button class=\"topbar-nav-btn\" type=\"button\">Settings</button></nav></header>",
+      "css": ".studio-topbar { height: 48px; padding: 0 16px; background: #18191b; border-bottom: 1px solid #383b3e; color: #e8e9e6; font-family: \"Sofia Sans SemiCondensed\", sans-serif; } .topbar-nav-btn.is-active { color: #e8e9e6; border-bottom: 2px solid #73c7b2; }"
     },
     {
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
       "description": "High-emphasis Jade action button for asset generation and export commitments.",
-      "html": "<button class=\"ds-btn-primary\" type=\"button\">Generate 3D Asset</button>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 12px; border-radius: 6px; border: 1px solid transparent; background: var(--color-primary, #73c7b2); color: #0e1714; font-family: \"IBM Plex Sans\", sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; transition: background-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-btn-primary:hover { background: var(--color-primary-light, #adcfc6); } .ds-btn-primary:active { opacity: 0.92; } .ds-btn-primary:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }"
+      "html": "<button class=\"btn-primary\" type=\"button\">Bake Material Refinement</button>",
+      "css": ".btn-primary { min-height: 34px; padding: 7px 14px; border-radius: 2px; background: #73c7b2; color: #0d1613; font-family: \"Sofia Sans\", sans-serif; font-size: 13px; font-weight: 600; }"
     },
     {
       "name": "Secondary Button",
       "kind": "button",
       "refersTo": "button-secondary",
-      "description": "Elevated graphite action button for secondary inspection, upload, and safe cleanup operations.",
-      "html": "<button class=\"ds-btn-secondary\" type=\"button\">Safe Cleanup</button>",
-      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border-default, #383b3e); background: var(--surface-elevated, #232527); color: var(--text-primary, #e8e9e6); font-family: \"IBM Plex Sans\", sans-serif; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-btn-secondary:hover { background: var(--surface-hover, #2a2d30); border-color: rgba(232, 233, 230, 0.16); } .ds-btn-secondary:active { background: #1c1e20; } .ds-btn-secondary:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; }"
+      "description": "Elevated graphite action button for secondary inspection, upload, and cleanup actions.",
+      "html": "<button class=\"btn-secondary\" type=\"button\">Setup Guide</button>",
+      "css": ".btn-secondary { min-height: 34px; padding: 7px 14px; border-radius: 2px; border: 1px solid #383b3e; background: #232527; color: #e8e9e6; font-family: \"Sofia Sans\", sans-serif; font-size: 13px; }"
     },
     {
-      "name": "Segmented Control",
-      "kind": "chip",
-      "refersTo": "segmented-control",
-      "description": "Recessed track switch for binary or multi-option workspace modes such as Appearance, Orientation, and Mesh Cleanup.",
-      "html": "<div class=\"ds-segmented\" role=\"tablist\" aria-label=\"Refine modes\"><button class=\"ds-segment-btn is-active\" type=\"button\" role=\"tab\" aria-selected=\"true\">Appearance</button><button class=\"ds-segment-btn\" type=\"button\" role=\"tab\" aria-selected=\"false\">Orientation</button><button class=\"ds-segment-btn\" type=\"button\" role=\"tab\" aria-selected=\"false\">Mesh Cleanup</button></div>",
-      "css": ".ds-segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 3px; border-radius: 8px; background: var(--surface-inset, #131416); border: 1px solid var(--border-default, #383b3e); font-family: \"IBM Plex Sans\", sans-serif; } .ds-segment-btn { height: 30px; padding: 0 8px; border: none; border-radius: 5px; background: transparent; color: #909590; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-segment-btn:hover { color: #e8e9e6; } .ds-segment-btn.is-active { background: #232527; color: #e8e9e6; box-shadow: inset 0 0 0 1px rgba(232, 233, 230, 0.16); } .ds-segment-btn:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; }"
-    },
-    {
-      "name": "Progressive Disclosure Row",
+      "name": "ScrubField Slider",
       "kind": "custom",
-      "refersTo": "inspector-panel",
-      "description": "Lightweight collapsible parameter section separated by a top hairline rather than nested card borders.",
-      "html": "<div class=\"ds-disclosure\"><button class=\"ds-disclosure-trigger\" type=\"button\" aria-expanded=\"true\"><span class=\"ds-disclosure-left\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg><span>Advanced generation settings</span></span><span class=\"ds-disclosure-summary\">1536 BF16</span></button></div>",
-      "css": ".ds-disclosure { border-top: 1px solid rgba(232, 233, 230, 0.08); padding-top: 8px; font-family: \"IBM Plex Sans\", sans-serif; } .ds-disclosure-trigger { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border: none; background: transparent; color: #c5c9c4; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-disclosure-trigger:hover { color: #e8e9e6; } .ds-disclosure-trigger:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; border-radius: 6px; } .ds-disclosure-left { display: inline-flex; align-items: center; gap: 6px; } .ds-disclosure-summary { font-family: \"IBM Plex Mono\", monospace; font-size: 12px; color: #909590; font-variant-numeric: tabular-nums; }"
+      "refersTo": "scrub-field",
+      "description": "Tactile drag-scrubbable numeric slider well with Sometype Mono readout, keyboard nudging, and double-click reset.",
+      "html": "<div class=\"om-scrub-well\" role=\"slider\" tabindex=\"0\" aria-label=\"Key Intensity\" aria-valuenow=\"1.85\"><span>Key Intensity</span><span>1.85</span></div>",
+      "css": ".om-scrub-well { height: 34px; border-radius: 2px; border: 1px solid #383b3e; background: #131416; color: #e8e9e6; font-family: \"Sometype Mono\", monospace; font-variant-numeric: tabular-nums; }"
     },
     {
-      "name": "Text Input Field",
-      "kind": "input",
-      "refersTo": "input-field",
-      "description": "Recessed single-line field for asset filtering, model settings, and token configuration.",
-      "html": "<input class=\"ds-input\" type=\"text\" value=\"Hero_Statue_01\" aria-label=\"Asset name\" />",
-      "css": ".ds-input { width: 100%; height: 34px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-default, #383b3e); background: var(--surface-inset, #131416); color: var(--text-primary, #e8e9e6); font-family: \"IBM Plex Sans\", sans-serif; font-size: 13px; } .ds-input:hover { border-color: rgba(232, 233, 230, 0.16); } .ds-input:focus-visible { outline: 2px solid #73c7b2; outline-offset: 1px; border-color: #73c7b2; }"
-    },
-    {
-      "name": "Floating Viewport HUD",
+      "name": "Bottom Diagnostics Console",
       "kind": "custom",
-      "refersTo": "topbar",
-      "description": "Translucent bottom viewport control dock for PBR render modes, camera reset, and reference split compare.",
-      "html": "<div class=\"ds-viewport-hud\" role=\"toolbar\" aria-label=\"Viewport display controls\"><button class=\"ds-hud-btn is-active\" type=\"button\">Lit PBR</button><button class=\"ds-hud-btn\" type=\"button\">Clay</button><button class=\"ds-hud-btn\" type=\"button\">Wire</button><button class=\"ds-hud-btn\" type=\"button\">Compare</button></div>",
-      "css": ".ds-viewport-hud { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 10px; background: rgba(24, 25, 27, 0.95); border: 1px solid #383b3e; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56); font-family: \"IBM Plex Sans\", sans-serif; } .ds-hud-btn { height: 30px; padding: 0 10px; border: none; border-radius: 6px; background: transparent; color: #909590; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-hud-btn:hover { background: #232527; color: #e8e9e6; } .ds-hud-btn.is-active { background: #232527; color: #73c7b2; box-shadow: inset 0 0 0 1px rgba(115, 199, 178, 0.42); } .ds-hud-btn:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; }"
+      "refersTo": "diagnostics-console",
+      "description": "Full-width collapsible and drag-resizable bottom diagnostics console with Worker 1..3 tabs, subsystem filters, search, auto-scroll, and copy.",
+      "html": "<section class=\"diagnostics-console\" aria-label=\"Diagnostics console\"></section>",
+      "css": ".diagnostics-console { height: 240px; border-top: 1px solid #383b3e; background: #131416; color: #c5c9c4; font-family: \"Sometype Mono\", monospace; }"
     }
   ],
   "narrative": {
-    "northStar": "The Optical Bench",
-    "overview": "OpenMesh Studio is built for calm, repeatable 3D inspection and preparation rather than dashboard theater. Like an optical bench in a darkroom, the 3D specimen occupies a deep charcoal field (`#101112`) with calibrated neutral graphite chrome pushed to the perimeter, leaving maximum room for geometry, silhouettes, and PBR surface light response.\n\nControls stay crisp, legible (`13px`–`14px` body and action scale), and organized into six domain-first sections (`Create`, `Library`, `Refine`, `Export`, `Compute`, `Settings`) inside a single top bar and a single collapsible, resizable right inspector. Jade (`#73c7b2`) marks active state, primary commitment actions, and keyboard focus; warm amber (`#f2bb8d`) marks compute-unit warnings, reference comparison cues, and secondary calibration alerts.\n\nThe system rejects decorative consumer-AI tropes: no neon outer glows, no saturated gradient buttons, no stacked hero stat cards, no pill badge clutter, and no competing left/right overlapping drawers.",
+    "northStar": "Swiss Architectural Workbench + Creative Interactive Controls",
+    "overview": "OpenMesh Studio pairs a Swiss Architectural Workbench with tactile Creative Interactive Controls inside a calibrated Graphite & Jade multi-zone workstation: left-docked Create, centered #101112 3D viewport, right-docked Refine, stage-preserving Library gallery & 2-column Compute/Settings overlays, focused Export modal dialog, and a full-width resizable bottom diagnostics console.",
     "keyCharacteristics": [
-      "Neutral three-step Graphite surface hierarchy anchored by a full-bleed `#101112` Three.js viewport.",
-      "Single unified `48px` top workspace bar paired with one `376px` (`300px`–`540px` resizable) right inspector.",
-      "Jade (`#73c7b2`) and warm amber (`#f2bb8d`) semantic accents kept under tight saturation and contrast discipline.",
-      "Progressive disclosure with plain-language headings up front and technical telemetry inside expandable disclosures.",
-      "Zero-jank viewport resizing via synchronous `ResizeObserver` redraws and CSS `prefers-reduced-motion` parity."
+      "Dedicated multi-zone workstation keeping Viewport3D mounted underneath overlays so camera state and active jobs persist.",
+      "Locally hosted Sofia Sans SemiCondensed headings, Sofia Sans UI labels, and Sometype Mono tabular telemetry.",
+      "Tactile ScrubField wells, semantic StudioToggle switches, and 3D-lit studio light-rig swatches replacing generic HTML ranges.",
+      "Full-width collapsible & resizable bottom DiagnosticsConsole with All and Worker 1..3 tabs, filters, and search."
     ],
     "rules": [
       {
         "name": "The Specimen First Rule",
-        "body": "Only the 3D asset, active selection rings, and primary commitment buttons may carry color; surrounding studio chrome must stay within neutral graphite tones (`#101112`–`#2a2d30`).",
+        "body": "Keep studio chrome in calibrated Graphite neutral tones (#101112-#2a2d30) and reserve Jade (#73c7b2) and Sand (#f2bb8d) for active intent and cautions.",
         "section": "colors"
       },
       {
         "name": "The Contrast Over Glow Rule",
-        "body": "Convey active focus and hover states with sharp value shifts and crisp `1px` borders or `2px` outlines—never blurred drop shadows or neon box-shadow blooms.",
+        "body": "Use 1px hairline dividers, crisp 2px-6px radii, and value shifts instead of blurred glows or nested bordered card wrappers.",
         "section": "colors"
       }
     ],
     "dos": [
-      "Do keep `48px` for `studio-topbar` and house all workspace navigation inside its six domain tabs (`Create`, `Library`, `Refine`, `Export`, `Compute`, `Settings`).",
-      "Do reserve `#73c7b2` jade for primary actions, active selections, focus outlines, and healthy indicators, paired with `#0e1714` text on solid fills for accessible contrast.",
-      "Do keep control labels at `13px`–`14px` in sentence case and apply `\"IBM Plex Mono\"` with `tabular-nums` (`12px`) to telemetry, dimensions, and byte counts.",
-      "Do hide secondary/expert parameters behind `DisclosureSection` triggers with concise live status summaries.",
-      "Do call synchronous viewport re-renders inside `ResizeObserver` when dragging or collapsing the inspector so the 3D canvas never flashes blank."
+      "Keep Create on the left workbench, Refine on the right inspector, Library in a responsive multi-column gallery, Export in a focused modal, Compute/Settings in 2-column overlays, and logs in DiagnosticsConsole.",
+      "Use Sometype Mono with tabular-nums for dimensions, transforms, byte metrics, ScrubField values, and console events.",
+      "Hide secondary parameters cleanly behind DisclosureSection toggles and humanize raw job IDs with formatAssetTitle."
     ],
     "donts": [
-      "Don't add glowing box-shadows, rainbow/neon gradients, or backdrop blurs inside static inspector panels.",
-      "Don't nest multi-bordered cards inside inspector panels; separate logical groups with `1px` top hairlines (`rgba(232, 233, 230, 0.08)`) and spacing (`12px`–`20px`).",
-      "Don't float multiple overlapping left and right drawers over the 3D viewport on desktop.",
-      "Don't replace plain-English control labels with wide-tracked uppercase jargon badges or status pill clutter.",
-      "Don't quantize textures/geometry or delete user assets/master GLBs in storage optimization workflows."
+      "Don't crowd every studio workflow into a single right-hand inspector column.",
+      "Don't fall back to unstyled native range inputs, uppercase jargon pills, or heavy stacked borders.",
+      "Don't load external font CDNs when local Sofia Sans and Sometype Mono binaries exist in frontend/public/fonts/."
     ]
   }
 }

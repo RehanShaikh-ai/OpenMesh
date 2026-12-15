@@ -38,8 +38,9 @@ OpenMesh Studio is a local image-to-3D studio powered by remote Google Colab GPU
 ## Brand Commitments
 
 - **Product name:** OpenMesh Studio
-- **Layout architecture (pinned):** Direction A — unified top workspace bar with one resizable, collapsible right inspector organized into `Create`, `Library`, `Refine`, `Export`, `Compute`, and `Settings`.
-- **Palette (pinned):** Graphite & Jade (`#73C7B2` primary, `#F2BB8D` accent, `#ADCFC6` light, `#2C4C44` dark, `#101112` viewport, `#18191B` panels, `#232527` elevated, `#383B3E` borders, `#E8E9E6` text, `#909590` muted text).
+- **Layout architecture (pinned):** Swiss Architectural Workbench + Creative Interactive Controls — dedicated multi-zone workstation: left-docked collapsible/resizable `Create` workbench, centered persistent `#101112` 3D viewport, right-docked collapsible/resizable `Refine` inspector, full-stage `Library` gallery overlay, 2-column `Compute` and `Settings` workspace overlays, focused `Export` modal dialog, and a full-width collapsible/resizable bottom diagnostics console (`All` + `Worker 1..3`).
+- **Typography (pinned):** Locally hosted `Sofia Sans SemiCondensed` for headings/navigation, `Sofia Sans` for UI labels and copy, and `Sometype Mono` (`tabular-nums`) for telemetry, transforms, and diagnostics logs.
+- **Palette (pinned):** Graphite & Jade (`#73C7B2` primary, `#F2BB8D` amber accent, `#ADCFC6` light, `#2C4C44` deep, `#101112` viewport, `#18191B` panels, `#232527` elevated, `#131416` inset, `#383B3E` hairlines, `#E8E9E6` text, `#909590` muted text, `#E57A74` error).
 
 ## Evidence on Hand
 
