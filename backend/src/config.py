@@ -10,12 +10,59 @@ COMFYUI_VERSION_TAG = "v0.48.0"
 COMFYUI_COMMIT_SHA = "96489a738aa2b10cf8505d63348543d5d9e0595a"
 
 COLAB_SESSION_NAME = "openmesh"
+LEGACY_COLAB_SESSION_NAME = COLAB_SESSION_NAME
 DEFAULT_GPU_TYPE = "L4"
 SUPPORTED_GPUS = ("L4", "A100", "H100", "T4")
 
-# Compute-unit budget protection (10.0 CU total live budget with shutdown reserve)
-DEFAULT_CCU_BUDGET_CAP = 10.0
-CCU_SHUTDOWN_RESERVE = 0.40  # Reserve 0.40 CU (~4.5 min of L4) to guarantee safe result pull + colab stop
+# Multi-worker Colab pool configuration (1-3 independent named sessions)
+MAX_WORKERS = 3
+WORKER_IDS = ("worker-1", "worker-2", "worker-3")
+WORKER_SESSION_NAMES: dict[str, str] = {
+    "worker-1": "openmesh-1",
+    "worker-2": "openmesh-2",
+    "worker-3": "openmesh-3",
+}
+ExecutionMode = Literal["standard", "parallel", "adaptive"]
+DEFAULT_EXECUTION_MODE: ExecutionMode = "standard"
+DEFAULT_TARGET_WORKERS = 1
+DEFAULT_ALLOCATION_COOLDOWN_SECONDS = 120
+DEFAULT_ADAPTIVE_SCALE_DOWN_SECONDS = 180
+DEFAULT_MAX_CPU_CUTOUT_CONCURRENCY = 2
+DEFAULT_MAX_LOCAL_POSTPROCESS_CONCURRENCY = 2
+
+# Persistent local intermediate synchronization & resumable stage checkpoints
+DEFAULT_INTERMEDIATE_SYNC_ENABLED = True
+DEFAULT_INTERMEDIATE_COMPRESSION: Literal["zstd", "none"] = "zstd"
+DEFAULT_INTERMEDIATE_RETENTION_DAYS = 14
+DEFAULT_INTERMEDIATE_MAX_CACHE_GB = 20.0
+CHECKPOINT_STAGES = (
+    "stage1_structure",
+    "stage2_shape_512",
+    "stage3_shape_hr",
+    "stage4_intermediates",
+)
+
+# Optional compute-unit budget guard (disabled by default for normal user operation)
+DEFAULT_CCU_CAP_ENABLED = False
+DEFAULT_CCU_CAP_SCOPE: Literal["session", "cumulative"] = "session"
+DEFAULT_CCU_BUDGET_CAP: float | None = None
+DEFAULT_CCU_WARN_ENABLED = False
+DEFAULT_CCU_WARN_THRESHOLD: float | None = None
+CCU_SHUTDOWN_RESERVE = 0.40  # Used only when an optional strict cap or agent verification budget is active
+
+# Separate environment-configured compute ceiling for automated agent verification sessions
+AGENT_VERIFICATION_BUDGET_ENV = "OPENMESH_AGENT_VERIFICATION_BUDGET_CU"
+
+
+def get_agent_verification_budget_cu() -> float | None:
+    raw = os.environ.get(AGENT_VERIFICATION_BUDGET_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+    except ValueError:
+        return None
+    return val if val > 0 else None
 
 # Approximate Colab hourly burn rates used only when live burn rate is not reported by `colab usage`
 ESTIMATED_BURN_RATE_PER_HOUR: dict[str, float] = {
@@ -246,6 +293,7 @@ class StudioPaths:
     cache_dir: Path
     birefnet_dir: Path
     checkpoints_mirror_dir: Path
+    intermediates_cache_dir: Path
     worker_bundle_file: Path
     manifest_cache_file: Path
     uploads_dir: Path
@@ -267,6 +315,7 @@ class StudioPaths:
             cache_dir=root / "cache",
             birefnet_dir=root / "cache" / "birefnet",
             checkpoints_mirror_dir=root / "cache" / "checkpoints",
+            intermediates_cache_dir=root / "cache" / "intermediates",
             worker_bundle_file=root / "cache" / "worker_bundle.tar.zst",
             manifest_cache_file=root / "cache" / "hf_preflight.json",
             uploads_dir=root / "uploads",
@@ -284,6 +333,7 @@ class StudioPaths:
             paths.cache_dir,
             paths.birefnet_dir,
             paths.checkpoints_mirror_dir,
+            paths.intermediates_cache_dir,
             paths.uploads_dir,
             paths.assets_dir,
         ):

@@ -4,11 +4,25 @@ import json
 import sqlite3
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from src.config import DEFAULT_CCU_BUDGET_CAP, DEFAULT_GPU_TYPE, COLAB_SESSION_NAME
+from src.config import (
+    COLAB_SESSION_NAME,
+    DEFAULT_CCU_CAP_SCOPE,
+    DEFAULT_EXECUTION_MODE,
+    DEFAULT_GPU_TYPE,
+    DEFAULT_INTERMEDIATE_COMPRESSION,
+    DEFAULT_INTERMEDIATE_MAX_CACHE_GB,
+    DEFAULT_INTERMEDIATE_RETENTION_DAYS,
+    DEFAULT_INTERMEDIATE_SYNC_ENABLED,
+    DEFAULT_TARGET_WORKERS,
+    WORKER_IDS,
+    WORKER_SESSION_NAMES,
+    get_agent_verification_budget_cu,
+)
 
 
 class StudioDB:
@@ -48,8 +62,14 @@ class StudioDB:
                     disconnect_on_queue_complete INTEGER NOT NULL DEFAULT 0,
                     local_mirror_enabled INTEGER NOT NULL DEFAULT 0,
                     preferred_gpu TEXT NOT NULL DEFAULT 'L4',
-                    ccu_budget_cap REAL NOT NULL DEFAULT 10.0,
+                    ccu_budget_cap REAL NOT NULL DEFAULT 0.0,
+                    ccu_cap_enabled INTEGER NOT NULL DEFAULT 0,
+                    ccu_cap_scope TEXT NOT NULL DEFAULT 'session',
+                    ccu_warn_enabled INTEGER NOT NULL DEFAULT 0,
+                    ccu_warn_threshold REAL,
                     ccu_consumed_tracked REAL NOT NULL DEFAULT 0.0,
+                    ccu_cumulative_archived REAL NOT NULL DEFAULT 0.0,
+                    agent_ccu_consumed REAL NOT NULL DEFAULT 0.0,
                     ccu_baseline_balance REAL,
                     measured_upload_mbps REAL,
                     measured_hf_download_mbps REAL,
@@ -77,6 +97,12 @@ class StudioDB:
                     last_heartbeat_at REAL,
                     ccu_balance REAL,
                     ccu_burn_rate_per_hour REAL,
+                    session_ccu_baseline_balance REAL,
+                    session_ccu_consumed REAL NOT NULL DEFAULT 0.0,
+                    session_ccu_wall_estimate REAL NOT NULL DEFAULT 0.0,
+                    session_ccu_source TEXT NOT NULL DEFAULT 'estimated',
+                    budget_warning_active INTEGER NOT NULL DEFAULT 0,
+                    budget_warning_message TEXT,
                     status_detail TEXT,
                     last_error TEXT,
                     updated_at REAL NOT NULL
@@ -172,6 +198,33 @@ class StudioDB:
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS workers (
+                    worker_id TEXT PRIMARY KEY,
+                    session_name TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'DISCONNECTED',
+                    gpu_type TEXT NOT NULL DEFAULT 'L4',
+                    gpu_name_reported TEXT,
+                    vram_used_mb INTEGER,
+                    vram_total_mb INTEGER,
+                    gpu_util_pct INTEGER,
+                    ram_used_mb INTEGER,
+                    ram_total_mb INTEGER,
+                    worker_health TEXT NOT NULL DEFAULT 'OFFLINE',
+                    loaded_models_json TEXT NOT NULL DEFAULT '[]',
+                    active_job_id TEXT,
+                    connected_at REAL,
+                    last_active_at REAL,
+                    idle_deadline_at REAL,
+                    last_heartbeat_at REAL,
+                    session_ccu_wall_estimate REAL NOT NULL DEFAULT 0.0,
+                    session_ccu_attributed REAL NOT NULL DEFAULT 0.0,
+                    pool_wall_snapshot REAL NOT NULL DEFAULT 0.0,
+                    allocation_cooldown_until REAL,
+                    status_detail TEXT,
+                    last_error TEXT,
+                    updated_at REAL NOT NULL
+                );
                 """
             )
             existing_jobs_cols = {
@@ -189,6 +242,27 @@ class StudioDB:
                 conn.execute("ALTER TABLE jobs ADD COLUMN asset_group_id TEXT")
             if "parent_job_id" not in existing_jobs_cols:
                 conn.execute("ALTER TABLE jobs ADD COLUMN parent_job_id TEXT")
+            if "assigned_worker_id" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN assigned_worker_id TEXT")
+            if "worker_session_name" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN worker_session_name TEXT")
+            if "lease_token" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN lease_token TEXT")
+            if "batch_id" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN batch_id TEXT")
+            if "batch_name" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN batch_name TEXT")
+            if "auto_postprocess_json" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN auto_postprocess_json TEXT NOT NULL DEFAULT '{}'")
+            if "postprocess_status" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN postprocess_status TEXT")
+            if "resume_stage" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN resume_stage TEXT")
+            if "checkpoint_manifest_json" not in existing_jobs_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN checkpoint_manifest_json TEXT NOT NULL DEFAULT '{}'")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_assigned_worker ON jobs (assigned_worker_id, status)"
+            )
 
             existing_settings_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(settings)").fetchall()
@@ -199,14 +273,88 @@ class StudioDB:
                 conn.execute("ALTER TABLE settings ADD COLUMN auto_orient_on_generate INTEGER NOT NULL DEFAULT 1")
             if "auto_normalize_on_generate" not in existing_settings_cols:
                 conn.execute("ALTER TABLE settings ADD COLUMN auto_normalize_on_generate INTEGER NOT NULL DEFAULT 0")
+            if "ccu_cap_enabled" not in existing_settings_cols:
+                conn.execute("ALTER TABLE settings ADD COLUMN ccu_cap_enabled INTEGER NOT NULL DEFAULT 0")
+                # Clear legacy mandatory 10.0 CU ceiling when migrating existing databases
+                conn.execute("UPDATE settings SET ccu_cap_enabled = 0, ccu_budget_cap = 0.0 WHERE id = 1")
+            if "ccu_cap_scope" not in existing_settings_cols:
+                conn.execute("ALTER TABLE settings ADD COLUMN ccu_cap_scope TEXT NOT NULL DEFAULT 'session'")
+            if "ccu_warn_enabled" not in existing_settings_cols:
+                conn.execute("ALTER TABLE settings ADD COLUMN ccu_warn_enabled INTEGER NOT NULL DEFAULT 0")
+            if "ccu_warn_threshold" not in existing_settings_cols:
+                conn.execute("ALTER TABLE settings ADD COLUMN ccu_warn_threshold REAL")
+            if "ccu_cumulative_archived" not in existing_settings_cols:
+                conn.execute("ALTER TABLE settings ADD COLUMN ccu_cumulative_archived REAL NOT NULL DEFAULT 0.0")
+                conn.execute("UPDATE settings SET ccu_cumulative_archived = COALESCE(ccu_consumed_tracked, 0.0) WHERE id = 1")
+            if "agent_ccu_consumed" not in existing_settings_cols:
+                conn.execute("ALTER TABLE settings ADD COLUMN agent_ccu_consumed REAL NOT NULL DEFAULT 0.0")
+            if "execution_mode" not in existing_settings_cols:
+                conn.execute(
+                    f"ALTER TABLE settings ADD COLUMN execution_mode TEXT NOT NULL DEFAULT '{DEFAULT_EXECUTION_MODE}'"
+                )
+            if "target_workers" not in existing_settings_cols:
+                conn.execute(
+                    f"ALTER TABLE settings ADD COLUMN target_workers INTEGER NOT NULL DEFAULT {DEFAULT_TARGET_WORKERS}"
+                )
+            if "intermediate_sync_enabled" not in existing_settings_cols:
+                conn.execute(
+                    f"ALTER TABLE settings ADD COLUMN intermediate_sync_enabled INTEGER NOT NULL DEFAULT {1 if DEFAULT_INTERMEDIATE_SYNC_ENABLED else 0}"
+                )
+            if "intermediate_compression" not in existing_settings_cols:
+                conn.execute(
+                    f"ALTER TABLE settings ADD COLUMN intermediate_compression TEXT NOT NULL DEFAULT '{DEFAULT_INTERMEDIATE_COMPRESSION}'"
+                )
+            if "intermediate_retention_days" not in existing_settings_cols:
+                conn.execute(
+                    f"ALTER TABLE settings ADD COLUMN intermediate_retention_days INTEGER NOT NULL DEFAULT {DEFAULT_INTERMEDIATE_RETENTION_DAYS}"
+                )
+            if "intermediate_max_cache_gb" not in existing_settings_cols:
+                conn.execute(
+                    f"ALTER TABLE settings ADD COLUMN intermediate_max_cache_gb REAL NOT NULL DEFAULT {DEFAULT_INTERMEDIATE_MAX_CACHE_GB}"
+                )
+
+            existing_runtime_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(runtime_state)").fetchall()
+            }
+            if "session_ccu_baseline_balance" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN session_ccu_baseline_balance REAL")
+            if "session_ccu_consumed" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN session_ccu_consumed REAL NOT NULL DEFAULT 0.0")
+            if "session_ccu_wall_estimate" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN session_ccu_wall_estimate REAL NOT NULL DEFAULT 0.0")
+            if "session_ccu_source" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN session_ccu_source TEXT NOT NULL DEFAULT 'estimated'")
+            if "budget_warning_active" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN budget_warning_active INTEGER NOT NULL DEFAULT 0")
+            if "budget_warning_message" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN budget_warning_message TEXT")
+            if "execution_mode" not in existing_runtime_cols:
+                conn.execute(
+                    f"ALTER TABLE runtime_state ADD COLUMN execution_mode TEXT NOT NULL DEFAULT '{DEFAULT_EXECUTION_MODE}'"
+                )
+            if "target_workers" not in existing_runtime_cols:
+                conn.execute(
+                    f"ALTER TABLE runtime_state ADD COLUMN target_workers INTEGER NOT NULL DEFAULT {DEFAULT_TARGET_WORKERS}"
+                )
+            if "active_workers_count" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN active_workers_count INTEGER NOT NULL DEFAULT 0")
+            if "pool_notice" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN pool_notice TEXT")
+            if "pool_ccu_baseline_balance" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN pool_ccu_baseline_balance REAL")
+            if "pool_ccu_wall_total" not in existing_runtime_cols:
+                conn.execute("ALTER TABLE runtime_state ADD COLUMN pool_ccu_wall_total REAL NOT NULL DEFAULT 0.0")
+
             conn.execute(
                 """
                 INSERT OR IGNORE INTO settings (
                     id, idle_timeout_seconds, keep_gpu_warm, disconnect_on_queue_complete,
-                    local_mirror_enabled, preferred_gpu, ccu_budget_cap, ccu_consumed_tracked, updated_at
-                ) VALUES (1, 900, 0, 0, 0, ?, ?, 0.0, ?)
+                    local_mirror_enabled, preferred_gpu, ccu_budget_cap, ccu_cap_enabled,
+                    ccu_cap_scope, ccu_warn_enabled, ccu_consumed_tracked, ccu_cumulative_archived,
+                    agent_ccu_consumed, updated_at
+                ) VALUES (1, 900, 0, 0, 0, ?, 0.0, 0, ?, 0, 0.0, 0.0, 0.0, ?)
                 """,
-                (DEFAULT_GPU_TYPE, DEFAULT_CCU_BUDGET_CAP, now),
+                (DEFAULT_GPU_TYPE, DEFAULT_CCU_CAP_SCOPE, now),
             )
             conn.execute(
                 """
@@ -216,6 +364,15 @@ class StudioDB:
                 """,
                 (COLAB_SESSION_NAME, DEFAULT_GPU_TYPE, now),
             )
+            for wid in WORKER_IDS:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO workers (
+                        worker_id, session_name, status, gpu_type, worker_health, loaded_models_json, updated_at
+                    ) VALUES (?, ?, 'DISCONNECTED', ?, 'OFFLINE', '[]', ?)
+                    """,
+                    (wid, WORKER_SESSION_NAMES[wid], DEFAULT_GPU_TYPE, now),
+                )
 
     # --- Settings ---
     def get_settings(self) -> dict[str, Any]:
@@ -228,9 +385,18 @@ class StudioDB:
                 "local_mirror_enabled",
                 "auto_orient_on_generate",
                 "auto_normalize_on_generate",
+                "ccu_cap_enabled",
+                "ccu_warn_enabled",
+                "intermediate_sync_enabled",
             ):
                 if bkey in d:
                     d[bkey] = bool(d[bkey])
+            if d.get("ccu_budget_cap") is not None and float(d["ccu_budget_cap"]) <= 0.0:
+                d["ccu_budget_cap"] = None
+            if d.get("ccu_warn_threshold") is not None and float(d["ccu_warn_threshold"]) <= 0.0:
+                d["ccu_warn_threshold"] = None
+            if d.get("ccu_cap_scope") not in ("session", "cumulative"):
+                d["ccu_cap_scope"] = DEFAULT_CCU_CAP_SCOPE
             return d
 
     def update_settings(self, **fields: Any) -> dict[str, Any]:
@@ -243,7 +409,13 @@ class StudioDB:
             "local_mirror_enabled",
             "preferred_gpu",
             "ccu_budget_cap",
+            "ccu_cap_enabled",
+            "ccu_cap_scope",
+            "ccu_warn_enabled",
+            "ccu_warn_threshold",
             "ccu_consumed_tracked",
+            "ccu_cumulative_archived",
+            "agent_ccu_consumed",
             "ccu_baseline_balance",
             "measured_upload_mbps",
             "measured_hf_download_mbps",
@@ -251,12 +423,22 @@ class StudioDB:
             "default_generation_preset_id",
             "auto_orient_on_generate",
             "auto_normalize_on_generate",
+            "execution_mode",
+            "target_workers",
+            "intermediate_sync_enabled",
+            "intermediate_compression",
+            "intermediate_retention_days",
+            "intermediate_max_cache_gb",
         }
         updates: dict[str, Any] = {}
         for k, v in fields.items():
             if k not in allowed:
                 raise ValueError(f"Unknown setting field: {k}")
-            if isinstance(v, bool):
+            if k == "ccu_budget_cap" and v is None:
+                updates[k] = 0.0
+            elif k == "ccu_warn_threshold" and v is not None and float(v) <= 0.0:
+                updates[k] = None
+            elif isinstance(v, bool):
                 updates[k] = int(v)
             else:
                 updates[k] = v
@@ -272,16 +454,58 @@ class StudioDB:
             row = conn.execute("SELECT * FROM runtime_state WHERE id = 1").fetchone()
             d = dict(row)
             d["loaded_models"] = json.loads(d.pop("loaded_models_json") or "[]")
+            d["budget_warning_active"] = bool(d.get("budget_warning_active"))
+            d["session_ccu_consumed"] = float(d.get("session_ccu_consumed") or 0.0)
+            d["session_ccu_wall_estimate"] = float(d.get("session_ccu_wall_estimate") or 0.0)
+            agent_cap = get_agent_verification_budget_cu()
+            d["budget_mode"] = "agent_verification" if agent_cap is not None else "personal"
+            d["agent_budget_cap"] = agent_cap
             return d
 
     def update_runtime(self, **fields: Any) -> dict[str, Any]:
         if "loaded_models" in fields:
             fields["loaded_models_json"] = json.dumps(fields.pop("loaded_models"))
+        for k, v in list(fields.items()):
+            if isinstance(v, bool):
+                fields[k] = int(v)
         fields["updated_at"] = time.time()
         cols = ", ".join(f"{k} = ?" for k in fields)
         with self._connect() as conn:
             conn.execute(f"UPDATE runtime_state SET {cols} WHERE id = 1", list(fields.values()))
         return self.get_runtime()
+
+    # --- Workers ---
+    def _deserialize_worker(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["loaded_models"] = json.loads(d.pop("loaded_models_json") or "[]")
+        d["session_ccu_wall_estimate"] = float(d.get("session_ccu_wall_estimate") or 0.0)
+        d["session_ccu_attributed"] = float(d.get("session_ccu_attributed") or 0.0)
+        d["pool_wall_snapshot"] = float(d.get("pool_wall_snapshot") or 0.0)
+        return d
+
+    def list_workers(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM workers ORDER BY worker_id ASC").fetchall()
+            return [self._deserialize_worker(r) for r in rows]
+
+    def get_worker(self, worker_id: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM workers WHERE worker_id = ?", (worker_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"Worker not found: {worker_id}")
+            return self._deserialize_worker(row)
+
+    def update_worker(self, worker_id: str, **fields: Any) -> dict[str, Any]:
+        if "loaded_models" in fields:
+            fields["loaded_models_json"] = json.dumps(fields.pop("loaded_models"))
+        for k, v in list(fields.items()):
+            if isinstance(v, bool):
+                fields[k] = int(v)
+        fields["updated_at"] = time.time()
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        with self._connect() as conn:
+            conn.execute(f"UPDATE workers SET {cols} WHERE worker_id = ?", [*fields.values(), worker_id])
+        return self.get_worker(worker_id)
 
     # --- Jobs ---
     def _deserialize_job(self, row: sqlite3.Row) -> dict[str, Any]:
@@ -292,6 +516,8 @@ class StudioDB:
         d.pop("quality_report_json", None)
         d["metrics"] = json.loads(d.pop("metrics_json") or "{}")
         d["recovery_actions"] = json.loads(d.pop("recovery_actions_json") or "[]")
+        d["auto_postprocess"] = json.loads(d.pop("auto_postprocess_json") or "{}")
+        d["checkpoint_manifest"] = json.loads(d.pop("checkpoint_manifest_json") or "{}")
         d["is_favorite"] = bool(d.get("is_favorite"))
         d["is_archived"] = bool(d.get("is_archived"))
         return d
@@ -311,6 +537,9 @@ class StudioDB:
         collection_id: str | None = None,
         asset_group_id: str | None = None,
         parent_job_id: str | None = None,
+        batch_id: str | None = None,
+        batch_name: str | None = None,
+        auto_postprocess: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         eff_group = asset_group_id or job_id
@@ -323,8 +552,9 @@ class StudioDB:
                     id, queue_position, status, model, bg_mode, params_json,
                     source_filename, source_image_path, cutout_image_path, stage,
                     display_name, collection_id, asset_group_id, parent_job_id,
+                    batch_id, batch_name, auto_postprocess_json,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job_id,
@@ -341,6 +571,9 @@ class StudioDB:
                     collection_id,
                     eff_group,
                     parent_job_id,
+                    batch_id,
+                    batch_name,
+                    json.dumps(auto_postprocess or {}),
                     now,
                     now,
                 ),
@@ -374,6 +607,130 @@ class StudioDB:
             ).fetchone()
             return self._deserialize_job(row) if row else None
 
+    def count_queued_jobs(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'QUEUED'").fetchone()
+            return int(row["c"])
+
+    def claim_next_queued_job_for_worker(
+        self,
+        worker_id: str,
+        session_name: str,
+        loaded_models: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        now = time.time()
+        warm = set(loaded_models or [])
+        with self._connect() as conn:
+            worker_row = conn.execute("SELECT active_job_id FROM workers WHERE worker_id = ?", (worker_id,)).fetchone()
+            if worker_row and worker_row["active_job_id"]:
+                return None
+
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE status = 'QUEUED' ORDER BY queue_position ASC, created_at ASC"
+            ).fetchall()
+            if not rows:
+                return None
+
+            head = rows[0]
+            head_metrics = json.loads(head["metrics_json"] or "{}")
+            head_skips = int(head_metrics.get("schedule_skips") or 0)
+            chosen = head
+
+            if warm and head["model"] not in warm and head_skips < 2:
+                for candidate in rows[1:]:
+                    if candidate["model"] in warm:
+                        chosen = candidate
+                        head_metrics["schedule_skips"] = head_skips + 1
+                        conn.execute(
+                            "UPDATE jobs SET metrics_json = ?, updated_at = ? WHERE id = ?",
+                            (json.dumps(head_metrics), now, head["id"]),
+                        )
+                        break
+
+            lease_token = str(uuid.uuid4())
+            cur = conn.execute(
+                """
+                UPDATE jobs
+                SET status = 'PREPARING_MODELS',
+                    assigned_worker_id = ?,
+                    worker_session_name = ?,
+                    lease_token = ?,
+                    updated_at = ?
+                WHERE id = ? AND status = 'QUEUED'
+                """,
+                (worker_id, session_name, lease_token, now, chosen["id"]),
+            )
+            if cur.rowcount != 1:
+                return None
+            conn.execute(
+                "UPDATE workers SET active_job_id = ?, updated_at = ? WHERE worker_id = ?",
+                (chosen["id"], now, worker_id),
+            )
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (chosen["id"],)).fetchone()
+            return self._deserialize_job(row) if row else None
+
+    def get_inflight_jobs(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM jobs
+                WHERE status IN ('PREPARING_MODELS', 'RUNNING', 'TRANSFERRING_GLB', 'VALIDATING')
+                ORDER BY queue_position ASC, updated_at DESC
+                """
+            ).fetchall()
+            return [self._deserialize_job(r) for r in rows]
+
+    def get_inflight_job_for_worker(self, worker_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM jobs
+                WHERE assigned_worker_id = ?
+                  AND status IN ('PREPARING_MODELS', 'RUNNING', 'TRANSFERRING_GLB', 'VALIDATING')
+                ORDER BY updated_at DESC LIMIT 1
+                """,
+                (worker_id,),
+            ).fetchone()
+            return self._deserialize_job(row) if row else None
+
+    def release_job_lease(self, job_id: str, new_status: str, **fields: Any) -> dict[str, Any] | None:
+        now = time.time()
+        with self._connect() as conn:
+            row = conn.execute("SELECT assigned_worker_id FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if not row:
+                return None
+            old_worker = row["assigned_worker_id"]
+            if old_worker:
+                conn.execute(
+                    "UPDATE workers SET active_job_id = NULL, updated_at = ? WHERE worker_id = ? AND active_job_id = ?",
+                    (now, old_worker, job_id),
+                )
+        return self.update_job(
+            job_id,
+            status=new_status,
+            assigned_worker_id=None,
+            worker_session_name=None,
+            lease_token=None,
+            **fields,
+        )
+
+    def update_job_checkpoint_manifest(self, job_id: str, stage: str, entry: dict[str, Any]) -> dict[str, Any]:
+        now = time.time()
+        with self._connect() as conn:
+            row = conn.execute("SELECT checkpoint_manifest_json FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if not row:
+                raise KeyError(f"Job not found: {job_id}")
+            manifest = json.loads(row["checkpoint_manifest_json"] or "{}")
+            manifest[stage] = entry
+            conn.execute(
+                "UPDATE jobs SET checkpoint_manifest_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(manifest), now, job_id),
+            )
+        job = self.get_job(job_id)
+        if job is None:
+            raise KeyError(f"Job not found: {job_id}")
+        return job
+
     def get_inflight_job(self) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
@@ -402,6 +759,8 @@ class StudioDB:
             "quality_report": "quality_report_json",
             "metrics": "metrics_json",
             "recovery_actions": "recovery_actions_json",
+            "auto_postprocess": "auto_postprocess_json",
+            "checkpoint_manifest": "checkpoint_manifest_json",
         }
         sql_fields: dict[str, Any] = {}
         for k, v in fields.items():
