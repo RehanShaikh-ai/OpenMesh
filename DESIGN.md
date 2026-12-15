@@ -92,3 +92,11 @@ components:
 - **Purposeful Motion**: Fast GPU-composited entrance reveals (`140ms`–`200ms`, `--ease-decel`) on popovers, dialogs, overlays, and notices; `prefers-reduced-motion: reduce` disables spatial translations while preserving fast opacity/color state feedback.
 - **Local Fonts (`frontend/public/fonts/fonts.css`)**: `Sofia Sans SemiCondensed` headings/nav, `Sofia Sans` UI copy (`13px`–`14px`), `Sometype Mono` (`tabular-nums`, `12px`) for dimensions, transforms, `ScrubField` values, byte metrics, and logs.
 - **Tactile Instruments**: Drag-scrubbable `ScrubField` wells, `role="switch"` `StudioToggle` switches, 3D-lit sphere light-rig swatches, interactive `compare-split-handle`, `NotificationStack` alerts, and `DisclosureSection` progressive disclosure.
+
+## Shared Primitives & Accessibility Rules
+
+- **Shared primitives**: `BrandMark` (`components/ui/BrandMark.tsx`, single source for the Vertex Lattice mark in the UI), `useEscapeKey` (`hooks/useEscapeKey.ts`, layered Esc dismissal; workspace overlays yield to `aria-modal` dialogs), `WorkspaceOverlay`, `ExportDialog`, `SegmentedControl`, `ScrubField`, `StudioToggle`, `DisclosureSection`, `EmptyState`, `NotificationStack`. Add new chrome here before writing one-off markup.
+- **Focus**: global `:focus-visible` ring on interactive elements; composite fields whose inner input drops its outline (`.lib-search-box`, `.console-search-wrap`, `.xyz-field`) show focus via `:focus-within` (jade border + `2px` ring).
+- **Hit areas**: inline text buttons (`.lib-title-btn`, `.export-select-link`, `.lib-version-pill`) are at least `24px` tall; toolbar and nav controls are `30px`+ on desktop and `38px` on mobile.
+- **Responsive**: stage chrome responds to its own width (`.viewport-area` is a `viewport` container). At `<= 560px` stage width the Maps/Alpha dock buttons collapse to icons and the dock shows a scroll-edge fade; the top bar wraps to two rows at `<= 720px`; side workbenches become drawers at `<= 960px`.
+- **Esc order**: picking mode, then Export dialog, then workspace overlay.
