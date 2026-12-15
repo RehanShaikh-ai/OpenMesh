@@ -31,6 +31,8 @@ OpenMesh Studio is a local image-to-3D studio powered by remote Google Colab GPU
 
 ## Capabilities and Constraints
 
+The [V1 scope and future roadmap](README.md#v1-scope) define the release boundary.
+
 - **Must preserve:** All existing 3D viewport interactions, camera state, asset selection, active jobs, reference image comparison, surface picking, LookDev presets/undo/redo, transform gizmos/undo/redo, multiview turnaround slicing, batch folder import, multi-worker pool controls, checkpoint resume, hard-surface refinement, and export presets.
 - **Quality & Safety constraints:** No quantization or quality reduction; no unauthorized global Docker pruning; no deletion of user assets, master GLBs, or active job caches.
 - **UX constraints:** Prioritize 3D viewport space, progressive disclosure, beginner-friendly terminology, and zero overlapping floating drawer clutter.
