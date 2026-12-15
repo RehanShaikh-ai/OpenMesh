@@ -32,12 +32,15 @@ NODE_STAGE_LABELS: dict[str, str] = {
     "33": "Initializing 3D Sparse Structure Grid",
     "34": "Sampling 3D Coarse Structure (Stage 1/4)",
     "35": "Decoding Sparse Voxel Occupancy",
+    "35c": "Saving Stage 1 Structure Checkpoint",
     "40": "Preparing 512 Base Shape Latents",
     "41": "Configuring Shape Flow Guidance",
     "42": "Rescaling Shape Guidance",
     "43": "Sampling 512 Base Geometry (Stage 2/4)",
+    "43c": "Saving Stage 2 Shape Checkpoint",
     "44": "Upsampling O-Voxel Cascade (Token Budget Enforcement)",
     "45": "Sampling 1536 High-Resolution Geometry (Stage 3/4)",
+    "45c": "Saving Stage 3 HR Geometry Checkpoint",
     "46": "Decoding High-Resolution O-Voxel Surface",
     "47": "Recording Raw Extracted Surface Telemetry",
     "50": "Preparing 3D PBR Material Latents",
@@ -64,6 +67,7 @@ NODE_STAGE_LABELS: dict[str, str] = {
     "85": "Upsampling Direct3D-V3 SDF Cascade",
     "86": "Refining 1536 SDF Detail (Direct3D-V3)",
     "87": "Extracting Refined Surface Nets Mesh",
+    "80c": "Loading Resumable Stage Checkpoint",
 }
 
 
@@ -408,10 +412,32 @@ def build_comfy_workflow(
     object_info: dict[str, Any] | None = None,
     extra_view_images: dict[str, str] | None = None,
     cache_dir: str | None = None,
+    checkpoint_dir: str | None = None,
+    checkpoint_compression: str = "zstd",
+    resume_from_stage: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Construct verified native ComfyUI v0.48.0 API workflow JSON for Pixal3D, Pixal3D Multiview, or TRELLIS.2 using BF16 weights only."""
     if model_id not in ("pixal3d", "pixal3d_multiview", "trellis2"):
         raise ValueError(f"Unsupported model_id '{model_id}'")
+
+    eff_ckpt_dir = checkpoint_dir or cache_dir
+    if resume_from_stage == "stage4_intermediates":
+        if not eff_ckpt_dir:
+            raise ValueError("checkpoint_dir or cache_dir is required to resume from stage4_intermediates")
+        return build_reprocess_workflow(
+            cache_dir=eff_ckpt_dir,
+            output_prefix=output_prefix,
+            telemetry_path=telemetry_path,
+            params=params,
+            object_info=object_info,
+        )
+
+    if resume_from_stage is not None and resume_from_stage not in (
+        "stage1_structure",
+        "stage2_shape_512",
+        "stage3_shape_hr",
+    ):
+        raise ValueError(f"Unsupported resume_from_stage '{resume_from_stage}'")
 
     p = merge_params(params)
     seed = int(p["seed"]) & 0x7FFFFFFFFFFFFFFF
@@ -618,115 +644,188 @@ def build_comfy_workflow(
     # 3. Sparse Structure Stage (Stage 1/4)
     # Check whether CFGOverride exists in object_info; include official guidance chain matching Comfy-Org template
     has_cfg_override = object_info is None or "CFGOverride" in object_info
-    if has_cfg_override:
-        graph["30"] = {
-            "class_type": "CFGOverride",
-            "inputs": {"model": ["20", 0], "cfg": 1.0, "start_percent": 0.667, "end_percent": 1.0},
-        }
-        struct_cfg_src = ["30", 0]
-    else:
-        struct_cfg_src = ["20", 0]
+    save_stage_ckpts = bool(eff_ckpt_dir and p.get("cache_intermediates", True))
 
-    graph["31"] = {
-        "class_type": "RescaleCFG",
-        "inputs": {"model": struct_cfg_src, "multiplier": 0.7},
-    }
-    graph["32"] = {
-        "class_type": "ModelSamplingSD3",
-        "inputs": {"model": ["31", 0], "shift": 5.0},
-    }
-    graph["33"] = {
-        "class_type": "EmptyTrellis2LatentStructure",
-        "inputs": {"batch_size": 1},
-    }
-    graph["34"] = {
-        "class_type": "KSampler",
-        "inputs": {
-            "model": ["32", 0],
-            "seed": seed,
-            "steps": int(p["structure_steps"]),
-            "cfg": float(p["structure_cfg"]),
-            "sampler_name": "euler",
-            "scheduler": "normal",
-            "positive": [cond_node, 0],
-            "negative": [cond_node, 1],
-            "latent_image": ["33", 0],
-            "denoise": 1.0,
-        },
-    }
-    graph["35"] = {
-        "class_type": "VaeDecodeStructureTrellis2",
-        "inputs": {"samples": ["34", 0], "vae": ["21", 0], "resolution": "32"},
-    }
+    if resume_from_stage in ("stage1_structure", "stage2_shape_512", "stage3_shape_hr"):
+        if not eff_ckpt_dir:
+            raise ValueError(f"checkpoint_dir or cache_dir is required to resume from {resume_from_stage}")
+        graph["80c"] = {
+            "class_type": "OpenMeshLoadStageCheckpoint",
+            "inputs": {
+                "stage_name": resume_from_stage,
+                "checkpoint_dir": eff_ckpt_dir,
+                "telemetry_path": telemetry_path,
+            },
+        }
+
+    if resume_from_stage is None:
+        if has_cfg_override:
+            graph["30"] = {
+                "class_type": "CFGOverride",
+                "inputs": {"model": ["20", 0], "cfg": 1.0, "start_percent": 0.667, "end_percent": 1.0},
+            }
+            struct_cfg_src = ["30", 0]
+        else:
+            struct_cfg_src = ["20", 0]
+
+        graph["31"] = {
+            "class_type": "RescaleCFG",
+            "inputs": {"model": struct_cfg_src, "multiplier": 0.7},
+        }
+        graph["32"] = {
+            "class_type": "ModelSamplingSD3",
+            "inputs": {"model": ["31", 0], "shift": 5.0},
+        }
+        graph["33"] = {
+            "class_type": "EmptyTrellis2LatentStructure",
+            "inputs": {"batch_size": 1},
+        }
+        graph["34"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["32", 0],
+                "seed": seed,
+                "steps": int(p["structure_steps"]),
+                "cfg": float(p["structure_cfg"]),
+                "sampler_name": "euler",
+                "scheduler": "normal",
+                "positive": [cond_node, 0],
+                "negative": [cond_node, 1],
+                "latent_image": ["33", 0],
+                "denoise": 1.0,
+            },
+        }
+        graph["35"] = {
+            "class_type": "VaeDecodeStructureTrellis2",
+            "inputs": {"samples": ["34", 0], "vae": ["21", 0], "resolution": "32"},
+        }
+        voxel_ref: list[Any] = ["35", 0]
+        if save_stage_ckpts:
+            graph["35c"] = {
+                "class_type": "OpenMeshSaveStageCheckpoint",
+                "inputs": {
+                    "stage_name": "stage1_structure",
+                    "checkpoint_dir": eff_ckpt_dir,
+                    "compression": checkpoint_compression,
+                    "voxel": ["35", 0],
+                    "telemetry_path": telemetry_path,
+                },
+            }
+            voxel_ref = ["35c", 0]
+    else:
+        voxel_ref = ["80c", 0]
 
     # 4. Shape 512 + High-Resolution 1536 Cascade (Stages 2/4 & 3/4)
-    graph["40"] = {
-        "class_type": "Trellis2ShapeStage",
-        "inputs": {
-            "positive": [cond_node, 0],
-            "negative": [cond_node, 1],
-            "voxel": ["35", 0],
-        },
-    }
-    if has_cfg_override:
-        graph["41"] = {
-            "class_type": "CFGOverride",
-            "inputs": {"model": ["20", 0], "cfg": 1.0, "start_percent": 0.769, "end_percent": 1.0},
+    if resume_from_stage in (None, "stage1_structure", "stage2_shape_512"):
+        if has_cfg_override:
+            graph["41"] = {
+                "class_type": "CFGOverride",
+                "inputs": {"model": ["20", 0], "cfg": 1.0, "start_percent": 0.769, "end_percent": 1.0},
+            }
+            shape_cfg_src = ["41", 0]
+        else:
+            shape_cfg_src = ["20", 0]
+        graph["42"] = {
+            "class_type": "RescaleCFG",
+            "inputs": {"model": shape_cfg_src, "multiplier": 0.5},
         }
-        shape_cfg_src = ["41", 0]
-    else:
-        shape_cfg_src = ["20", 0]
 
-    graph["42"] = {
-        "class_type": "RescaleCFG",
-        "inputs": {"model": shape_cfg_src, "multiplier": 0.5},
-    }
-    graph["43"] = {
-        "class_type": "KSampler",
-        "inputs": {
-            "model": ["42", 0],
-            "seed": (seed + 1) & 0x7FFFFFFFFFFFFFFF,
-            "steps": int(p["shape_512_steps"]),
-            "cfg": float(p["shape_512_cfg"]),
-            "sampler_name": "euler",
-            "scheduler": "normal",
-            "positive": ["40", 0],
-            "negative": ["40", 1],
-            "latent_image": ["40", 2],
-            "denoise": 1.0,
-        },
-    }
-    graph["44"] = {
-        "class_type": "OpenMeshUpsampleWithTokenBudget",
-        "inputs": {
-            "positive": ["40", 0],
-            "negative": ["40", 1],
-            "shape_latent": ["43", 0],
-            "vae": ["21", 0],
-            "target_resolution": resolution,
-            "max_num_tokens": max_num_tokens,
-            "telemetry_path": telemetry_path,
-            "strict_resolution": bool(p.get("strict_resolution", False)),
-        },
-    }
-    graph["45"] = {
-        "class_type": "KSampler",
-        "inputs": {
-            "model": ["42", 0],
-            "seed": (seed + 2) & 0x7FFFFFFFFFFFFFFF,
-            "steps": int(p["shape_hr_steps"]),
-            "cfg": float(p["shape_hr_cfg"]),
-            "sampler_name": "euler",
-            "scheduler": "simple",
-            "positive": ["44", 0],
-            "negative": ["44", 1],
-            "latent_image": ["44", 2],
-            "denoise": 1.0,
-        },
-    }
+    if resume_from_stage in (None, "stage1_structure"):
+        graph["40"] = {
+            "class_type": "Trellis2ShapeStage",
+            "inputs": {
+                "positive": [cond_node, 0],
+                "negative": [cond_node, 1],
+                "voxel": voxel_ref,
+            },
+        }
+        graph["43"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["42", 0],
+                "seed": (seed + 1) & 0x7FFFFFFFFFFFFFFF,
+                "steps": int(p["shape_512_steps"]),
+                "cfg": float(p["shape_512_cfg"]),
+                "sampler_name": "euler",
+                "scheduler": "normal",
+                "positive": ["40", 0],
+                "negative": ["40", 1],
+                "latent_image": ["40", 2],
+                "denoise": 1.0,
+            },
+        }
+        shape_512_ref: list[Any] = ["43", 0]
+        if save_stage_ckpts:
+            graph["43c"] = {
+                "class_type": "OpenMeshSaveStageCheckpoint",
+                "inputs": {
+                    "stage_name": "stage2_shape_512",
+                    "checkpoint_dir": eff_ckpt_dir,
+                    "compression": checkpoint_compression,
+                    "latent": ["43", 0],
+                    "telemetry_path": telemetry_path,
+                },
+            }
+            shape_512_ref = ["43c", 1]
+        up_pos_ref: list[Any] = ["40", 0]
+        up_neg_ref: list[Any] = ["40", 1]
+    elif resume_from_stage == "stage2_shape_512":
+        shape_512_ref = ["80c", 1]
+        up_pos_ref = [cond_node, 0]
+        up_neg_ref = [cond_node, 1]
+
+    if resume_from_stage in (None, "stage1_structure", "stage2_shape_512"):
+        graph["44"] = {
+            "class_type": "OpenMeshUpsampleWithTokenBudget",
+            "inputs": {
+                "positive": up_pos_ref,
+                "negative": up_neg_ref,
+                "shape_latent": shape_512_ref,
+                "vae": ["21", 0],
+                "target_resolution": resolution,
+                "max_num_tokens": max_num_tokens,
+                "telemetry_path": telemetry_path,
+                "strict_resolution": bool(p.get("strict_resolution", False)),
+            },
+        }
+        graph["45"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["42", 0],
+                "seed": (seed + 2) & 0x7FFFFFFFFFFFFFFF,
+                "steps": int(p["shape_hr_steps"]),
+                "cfg": float(p["shape_hr_cfg"]),
+                "sampler_name": "euler",
+                "scheduler": "simple",
+                "positive": ["44", 0],
+                "negative": ["44", 1],
+                "latent_image": ["44", 2],
+                "denoise": 1.0,
+            },
+        }
+        shape_hr_ref: list[Any] = ["45", 0]
+        if save_stage_ckpts:
+            graph["45c"] = {
+                "class_type": "OpenMeshSaveStageCheckpoint",
+                "inputs": {
+                    "stage_name": "stage3_shape_hr",
+                    "checkpoint_dir": eff_ckpt_dir,
+                    "compression": checkpoint_compression,
+                    "latent": ["45", 0],
+                    "telemetry_path": telemetry_path,
+                },
+            }
+            shape_hr_ref = ["45c", 1]
+        tex_pos_ref: list[Any] = ["44", 0]
+        tex_neg_ref: list[Any] = ["44", 1]
+    else:
+        shape_hr_ref = ["80c", 1]
+        tex_pos_ref = [cond_node, 0]
+        tex_neg_ref = [cond_node, 1]
+
     graph["46"] = {
         "class_type": "VaeDecodeShapeTrellis",
-        "inputs": {"samples": ["45", 0], "vae": ["21", 0]},
+        "inputs": {"samples": shape_hr_ref, "vae": ["21", 0]},
     }
     graph["47"] = {
         "class_type": "OpenMeshMeshTelemetryTap",
@@ -741,9 +840,9 @@ def build_comfy_workflow(
     graph["50"] = {
         "class_type": "Trellis2TextureStage",
         "inputs": {
-            "positive": ["44", 0],
-            "negative": ["44", 1],
-            "shape_latent": ["45", 0],
+            "positive": tex_pos_ref,
+            "negative": tex_neg_ref,
+            "shape_latent": shape_hr_ref,
         },
     }
     graph["51"] = {
@@ -772,15 +871,16 @@ def build_comfy_workflow(
 
     # 5b. Optional Intermediate Cache (zero-inference re-remesh / re-bake)
     raw_mesh_ref: list[Any] = ["47", 0]
-    if cache_dir and p.get("cache_intermediates", True):
+    if eff_ckpt_dir and p.get("cache_intermediates", True):
         graph["55"] = {
             "class_type": "OpenMeshSaveIntermediateCache",
             "inputs": {
                 "mesh": ["47", 0],
-                "shape_latent": ["45", 0],
+                "shape_latent": shape_hr_ref,
                 "voxel_colors": ["52", 0],
-                "cache_dir": cache_dir,
+                "cache_dir": eff_ckpt_dir,
                 "telemetry_path": telemetry_path,
+                "compression": checkpoint_compression,
             },
         }
         raw_mesh_ref = ["55", 0]

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import gzip
+import hashlib
 import io
 import json
 import os
+import shutil
 import struct
+import subprocess
+import time
 from pathlib import Path
 from typing_extensions import override
 
@@ -610,6 +615,119 @@ class OpenMeshSaveGLB(IO.ComfyNode):
         return IO.NodeOutput(ui=UI.Saved3DModels(results))
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _compress_payload_file(raw_path: Path, compression: str) -> tuple[Path, str, int, int]:
+    """Optionally compress raw_path with zstd (or gzip fallback) and return (final_path, used_codec, raw_bytes, compressed_bytes)."""
+    raw_bytes = int(raw_path.stat().st_size)
+    codec = str(compression or "zstd").lower()
+    if codec == "none":
+        return raw_path, "none", raw_bytes, raw_bytes
+
+    if shutil.which("zstd"):
+        zst_path = raw_path.with_suffix(raw_path.suffix + ".zst")
+        tmp_zst = zst_path.with_suffix(".zst.tmp")
+        tmp_zst.unlink(missing_ok=True)
+        subprocess.run(
+            ["zstd", "-3", "-T0", "-q", "-f", str(raw_path), "-o", str(tmp_zst)],
+            check=True,
+        )
+        os.replace(tmp_zst, zst_path)
+        raw_path.unlink(missing_ok=True)
+        return zst_path, "zstd", raw_bytes, int(zst_path.stat().st_size)
+
+    gz_path = raw_path.with_suffix(raw_path.suffix + ".gz")
+    tmp_gz = gz_path.with_suffix(".gz.tmp")
+    with raw_path.open("rb") as src, gzip.open(tmp_gz, "wb", compresslevel=3) as dst:
+        shutil.copyfileobj(src, dst, length=1024 * 1024)
+    os.replace(tmp_gz, gz_path)
+    raw_path.unlink(missing_ok=True)
+    return gz_path, "gzip", raw_bytes, int(gz_path.stat().st_size)
+
+
+def _decompress_to_stream_or_file(path: Path, tmp_dir: Path) -> Path:
+    name = path.name
+    if name.endswith(".zst"):
+        out = tmp_dir / name[:-4]
+        if shutil.which("zstd"):
+            subprocess.run(["zstd", "-d", "-q", "-f", str(path), "-o", str(out)], check=True)
+            return out
+        raise RuntimeError(f"zstd binary required to decompress {path}")
+    if name.endswith(".gz"):
+        out = tmp_dir / name[:-3]
+        with gzip.open(path, "rb") as src, out.open("wb") as dst:
+            shutil.copyfileobj(src, dst, length=1024 * 1024)
+        return out
+    return path
+
+
+def _write_checkpoint_meta(
+    out_dir: Path,
+    *,
+    stage: str,
+    final_file: Path,
+    codec: str,
+    raw_bytes: int,
+    compressed_bytes: int,
+    sha256_hex: str,
+) -> dict:
+    meta = {
+        "stage": stage,
+        "filename": final_file.name,
+        "remote_path": str(final_file),
+        "compression": codec,
+        "raw_bytes": raw_bytes,
+        "compressed_bytes": compressed_bytes,
+        "compression_ratio": round(raw_bytes / max(compressed_bytes, 1), 3),
+        "sha256": sha256_hex,
+        "created_at": time.time(),
+    }
+    meta_file = out_dir / f"{stage}.meta.json"
+    tmp_meta = meta_file.with_suffix(".json.tmp")
+    tmp_meta.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    os.replace(tmp_meta, meta_file)
+    return meta
+
+
+def _cpu_clone_value(v):
+    if isinstance(v, torch.Tensor):
+        return v.detach().cpu()
+    if isinstance(v, dict):
+        return {k: _cpu_clone_value(val) for k, val in v.items()}
+    if isinstance(v, list):
+        return [_cpu_clone_value(x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(_cpu_clone_value(x) for x in v)
+    return v
+
+
+def _find_checkpoint_file(cache_dir: Path, stage_names: tuple[str, ...]) -> Path | None:
+    for base in stage_names:
+        for ext in (".pt.zst", ".pt.gz", ".pt"):
+            cand = cache_dir / f"{base}{ext}"
+            if cand.exists():
+                return cand
+    return None
+
+
+def _load_torch_payload(path: Path) -> dict:
+    if path.suffix in (".zst", ".gz"):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            raw = _decompress_to_stream_or_file(path, Path(td))
+            return torch.load(str(raw), map_location="cpu", weights_only=False)
+    return torch.load(str(path), map_location="cpu", weights_only=False)
+
+
 class OpenMeshSaveIntermediateCache(IO.ComfyNode):
     """Persist intermediate raw mesh, shape latent, and decoded PBR voxel attributes to disk
     so remeshing, UV unwrapping, and PBR baking can be re-run without repeating GPU diffusion."""
@@ -626,49 +744,71 @@ class OpenMeshSaveIntermediateCache(IO.ComfyNode):
                 IO.Voxel.Input("voxel_colors"),
                 IO.String.Input("cache_dir"),
                 IO.String.Input("telemetry_path", default="", optional=True),
+                IO.String.Input("compression", default="zstd", optional=True),
             ],
             outputs=[IO.Mesh.Output("mesh")],
         )
 
     @classmethod
-    def execute(cls, mesh, shape_latent, voxel_colors, cache_dir: str, telemetry_path: str = ""):
+    def execute(
+        cls,
+        mesh,
+        shape_latent,
+        voxel_colors,
+        cache_dir: str,
+        telemetry_path: str = "",
+        compression: str = "zstd",
+    ):
         if not cache_dir:
             return IO.NodeOutput(mesh)
         out_dir = Path(cache_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        cache_file = out_dir / "intermediates.pt"
-
-        def _cpu_clone(t):
-            return t.detach().cpu() if isinstance(t, torch.Tensor) else t
+        base_name = "stage4_intermediates.pt" if str(compression).lower() != "none" else "intermediates.pt"
+        raw_file = out_dir / base_name
 
         payload = {
-            "version": 1,
+            "version": 2,
+            "stage": "stage4_intermediates",
             "mesh": {
-                "vertices": _cpu_clone(mesh.vertices),
-                "faces": _cpu_clone(mesh.faces),
-                "vertex_colors": _cpu_clone(getattr(mesh, "vertex_colors", None)),
-                "vertex_counts": _cpu_clone(getattr(mesh, "vertex_counts", None)),
-                "face_counts": _cpu_clone(getattr(mesh, "face_counts", None)),
+                "vertices": _cpu_clone_value(mesh.vertices),
+                "faces": _cpu_clone_value(mesh.faces),
+                "vertex_colors": _cpu_clone_value(getattr(mesh, "vertex_colors", None)),
+                "vertex_counts": _cpu_clone_value(getattr(mesh, "vertex_counts", None)),
+                "face_counts": _cpu_clone_value(getattr(mesh, "face_counts", None)),
             },
             "shape_latent": {
-                k: _cpu_clone(v)
+                k: _cpu_clone_value(v)
                 for k, v in shape_latent.items()
                 if isinstance(v, (torch.Tensor, int, float, str, bool, list, tuple)) or v is None
             },
             "voxel": {
-                "data": _cpu_clone(voxel_colors.data),
-                "voxel_colors": _cpu_clone(getattr(voxel_colors, "voxel_colors", None)),
+                "data": _cpu_clone_value(voxel_colors.data),
+                "voxel_colors": _cpu_clone_value(getattr(voxel_colors, "voxel_colors", None)),
                 "resolution": getattr(voxel_colors, "resolution", None),
             },
         }
-        tmp = cache_file.with_suffix(".pt.tmp")
+        tmp = raw_file.with_suffix(".pt.tmp")
         torch.save(payload, str(tmp))
-        os.replace(tmp, cache_file)
+        os.replace(tmp, raw_file)
+
+        final_file, used_codec, raw_bytes, comp_bytes = _compress_payload_file(raw_file, compression)
+        sha_hex = _sha256_file(final_file)
+        _write_checkpoint_meta(
+            out_dir,
+            stage="stage4_intermediates",
+            final_file=final_file,
+            codec=used_codec,
+            raw_bytes=raw_bytes,
+            compressed_bytes=comp_bytes,
+            sha256_hex=sha_hex,
+        )
         _merge_telemetry(
             telemetry_path,
             {
-                "intermediate_cache_path": str(cache_file),
-                "intermediate_cache_bytes": int(cache_file.stat().st_size),
+                "intermediate_cache_path": str(final_file),
+                "intermediate_cache_bytes": comp_bytes,
+                "intermediate_cache_raw_bytes": raw_bytes,
+                "intermediate_cache_compression": used_codec,
             },
         )
         return IO.NodeOutput(mesh)
@@ -695,10 +835,10 @@ class OpenMeshLoadIntermediateCache(IO.ComfyNode):
 
     @classmethod
     def execute(cls, cache_dir: str, telemetry_path: str = ""):
-        cache_file = Path(cache_dir) / "intermediates.pt"
-        if not cache_file.exists():
-            raise FileNotFoundError(f"Intermediate cache not found at {cache_file}")
-        payload = torch.load(str(cache_file), map_location="cpu", weights_only=False)
+        cache_file = _find_checkpoint_file(Path(cache_dir), ("stage4_intermediates", "intermediates"))
+        if cache_file is None:
+            raise FileNotFoundError(f"Intermediate cache not found in {cache_dir}")
+        payload = _load_torch_payload(cache_file)
         m = payload["mesh"]
         mesh = Types.MESH(
             vertices=m["vertices"],
@@ -723,6 +863,127 @@ class OpenMeshLoadIntermediateCache(IO.ComfyNode):
         return IO.NodeOutput(mesh, voxel)
 
 
+class OpenMeshSaveStageCheckpoint(IO.ComfyNode):
+    """Inline passthrough node that saves compressed stage checkpoints (structure voxel or shape latent)
+    so interrupted jobs can resume on a fresh worker without repeating completed stages."""
+
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="OpenMeshSaveStageCheckpoint",
+            display_name="OpenMesh Save Stage Checkpoint",
+            category="3d/mesh",
+            inputs=[
+                IO.String.Input("stage_name"),
+                IO.String.Input("checkpoint_dir"),
+                IO.String.Input("compression", default="zstd", optional=True),
+                IO.Voxel.Input("voxel", optional=True),
+                IO.Latent.Input("latent", optional=True),
+                IO.String.Input("telemetry_path", default="", optional=True),
+            ],
+            outputs=[
+                IO.Voxel.Output("voxel"),
+                IO.Latent.Output("latent"),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        stage_name: str,
+        checkpoint_dir: str,
+        compression: str = "zstd",
+        voxel=None,
+        latent=None,
+        telemetry_path: str = "",
+    ):
+        if checkpoint_dir:
+            out_dir = Path(checkpoint_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            raw_file = out_dir / f"{stage_name}.pt"
+            payload: dict = {"version": 1, "stage": stage_name}
+            if voxel is not None:
+                payload["voxel"] = {
+                    "data": _cpu_clone_value(voxel.data),
+                    "voxel_colors": _cpu_clone_value(getattr(voxel, "voxel_colors", None)),
+                    "resolution": getattr(voxel, "resolution", None),
+                }
+            if latent is not None:
+                payload["latent"] = {
+                    k: _cpu_clone_value(v)
+                    for k, v in latent.items()
+                    if isinstance(v, (torch.Tensor, int, float, str, bool, list, tuple)) or v is None
+                }
+            tmp = raw_file.with_suffix(".pt.tmp")
+            torch.save(payload, str(tmp))
+            os.replace(tmp, raw_file)
+            final_file, used_codec, raw_bytes, comp_bytes = _compress_payload_file(raw_file, compression)
+            sha_hex = _sha256_file(final_file)
+            _write_checkpoint_meta(
+                out_dir,
+                stage=stage_name,
+                final_file=final_file,
+                codec=used_codec,
+                raw_bytes=raw_bytes,
+                compressed_bytes=comp_bytes,
+                sha256_hex=sha_hex,
+            )
+            _merge_telemetry(
+                telemetry_path,
+                {
+                    f"checkpoint_{stage_name}_bytes": comp_bytes,
+                    f"checkpoint_{stage_name}_raw_bytes": raw_bytes,
+                    f"checkpoint_{stage_name}_compression": used_codec,
+                },
+            )
+        return IO.NodeOutput(voxel, latent)
+
+
+class OpenMeshLoadStageCheckpoint(IO.ComfyNode):
+    """Load a synced stage checkpoint (stage1_structure, stage2_shape_512, stage3_shape_hr) on resume."""
+
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="OpenMeshLoadStageCheckpoint",
+            display_name="OpenMesh Load Stage Checkpoint",
+            category="3d/mesh",
+            inputs=[
+                IO.String.Input("stage_name"),
+                IO.String.Input("checkpoint_dir"),
+                IO.String.Input("telemetry_path", default="", optional=True),
+            ],
+            outputs=[
+                IO.Voxel.Output("voxel"),
+                IO.Latent.Output("latent"),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, stage_name: str, checkpoint_dir: str, telemetry_path: str = ""):
+        ckpt_file = _find_checkpoint_file(Path(checkpoint_dir), (stage_name,))
+        if ckpt_file is None:
+            raise FileNotFoundError(f"Stage checkpoint '{stage_name}' not found in {checkpoint_dir}")
+        payload = _load_torch_payload(ckpt_file)
+        voxel = None
+        if "voxel" in payload and payload["voxel"] is not None:
+            v = payload["voxel"]
+            voxel = Types.VOXEL(
+                v["data"],
+                voxel_colors=v.get("voxel_colors"),
+                resolution=v.get("resolution"),
+            )
+        latent = payload.get("latent")
+        _merge_telemetry(
+            telemetry_path,
+            {
+                "resumed_from_stage": stage_name,
+                "resumed_checkpoint_path": str(ckpt_file),
+            },
+        )
+        return IO.NodeOutput(voxel, latent)
+
+
 class OpenMeshTelemetryExtension(ComfyExtension):
     @override
     async def get_node_list(self) -> list[type[IO.ComfyNode]]:
@@ -733,6 +994,8 @@ class OpenMeshTelemetryExtension(ComfyExtension):
             OpenMeshSaveGLB,
             OpenMeshSaveIntermediateCache,
             OpenMeshLoadIntermediateCache,
+            OpenMeshSaveStageCheckpoint,
+            OpenMeshLoadStageCheckpoint,
         ]
 
 

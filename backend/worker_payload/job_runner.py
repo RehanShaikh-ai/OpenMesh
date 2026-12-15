@@ -322,22 +322,55 @@ async def _run_job_async(job_file: Path) -> None:
     journal.emit("job_started", f"Starting {model_id.upper()} BF16 pipeline on remote worker", model=model_id)
 
     stop_hw = asyncio.Event()
+    workflow_mode = str(spec.get("workflow_mode") or "generate")
+    resume_from_stage = spec.get("resume_from_stage")
+    checkpoint_compression = str(spec.get("checkpoint_compression") or "zstd")
+    cache_dir = str(spec.get("checkpoint_dir") or spec.get("source_cache_dir") or (job_dir / "checkpoints"))
+    Path(cache_dir).mkdir(parents=True, exist_ok=True)
+    emitted_checkpoints: set[str] = set()
+
+    def _scan_and_emit_checkpoints() -> None:
+        cdir = Path(cache_dir)
+        if not cdir.exists():
+            return
+        for meta_file in sorted(cdir.glob("*.meta.json")):
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                stage = str(meta.get("stage") or "")
+                if not stage or stage in emitted_checkpoints:
+                    continue
+                if resume_from_stage and stage == resume_from_stage:
+                    # Do not re-emit the input checkpoint we just uploaded to resume from
+                    emitted_checkpoints.add(stage)
+                    continue
+                emitted_checkpoints.add(stage)
+                journal.emit(
+                    "stage_checkpoint_ready",
+                    f"Checkpoint ready: {stage} ({meta.get('compressed_bytes', 0) / 1_000_000:.2f} MB, {meta.get('compression', 'zstd')})",
+                    **meta,
+                )
+            except Exception:
+                pass
 
     async def _hw_poller() -> None:
         while not stop_hw.is_set():
             hw = await asyncio.to_thread(_probe_hw)
             if hw:
                 journal.emit("telemetry", "Hardware telemetry", hardware=hw)
+            _scan_and_emit_checkpoints()
             try:
-                await asyncio.wait_for(stop_hw.wait(), timeout=2.5)
+                await asyncio.wait_for(stop_hw.wait(), timeout=2.0)
             except asyncio.TimeoutError:
                 pass
 
     hw_task = asyncio.create_task(_hw_poller())
 
     try:
-        # 1. Restore required BF16 checkpoints
-        ready_ckpts = await _ensure_checkpoints_on_vm(checkpoints, hf_token, journal, cancel_flag)
+        # 1. Restore required BF16 checkpoints (skip when reprocessing/resuming purely from stage4)
+        if workflow_mode == "reprocess" or resume_from_stage == "stage4_intermediates":
+            ready_ckpts = []
+        else:
+            ready_ckpts = await _ensure_checkpoints_on_vm(checkpoints, hf_token, journal, cancel_flag)
 
         # 2. Place approved cutout (and optional multiview cutouts) in ComfyUI/input/
         comfy_in = COMFY_DIR / "input"
@@ -356,8 +389,6 @@ async def _run_job_async(job_file: Path) -> None:
         # 3. Query live ComfyUI /object_info and construct verified BF16 prompt graph
         object_info = await asyncio.to_thread(_comfy_request, "/object_info")
         output_prefix = f"3d/{job_id}"
-        workflow_mode = str(spec.get("workflow_mode") or "generate")
-        cache_dir = str(spec.get("source_cache_dir") or (job_dir / "cache"))
 
         if model_id == "pixal3d_multiview":
             unet_ckpt = "pixal3d_multiview_bf16.safetensors"
@@ -408,6 +439,9 @@ async def _run_job_async(job_file: Path) -> None:
                 object_info=object_info,
                 extra_view_images=extra_view_images or None,
                 cache_dir=cache_dir,
+                checkpoint_dir=cache_dir,
+                checkpoint_compression=checkpoint_compression,
+                resume_from_stage=resume_from_stage,
             )
 
         client_id = f"openmesh_{job_id}"
@@ -551,6 +585,8 @@ async def _run_job_async(job_file: Path) -> None:
                 worker_telemetry = json.loads(telemetry_path.read_text(encoding="utf-8"))
             except Exception:
                 worker_telemetry = {}
+
+        _scan_and_emit_checkpoints()
 
         journal.save_state(
             status="COMPLETED",
