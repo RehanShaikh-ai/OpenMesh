@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from src.api.schemas import (
     AutoOrientRequest,
+    BatchApproveRequest,
     BulkJobActionRequest,
     CollectionSaveRequest,
     CollectionUpdateRequest,
@@ -22,21 +23,26 @@ from src.api.schemas import (
     GenerationPresetSaveRequest,
     GoogleVerifyRequest,
     HFTokenRequest,
+    IntermediateCacheCleanupRequest,
     JobLookSaveRequest,
     JobMetadataUpdateRequest,
+    JobOverridesUpdateRequest,
     JobTransformSaveRequest,
     LocalRefineRequest,
     LookPresetSaveRequest,
     MaterialRefineRequest,
     MultiviewUpdateRequest,
+    PoolConnectRequest,
     PrepareRequest,
     ReprocessCutoutRequest,
     ReprocessJobRequest,
+    ResumeCheckpointRequest,
     RetryJobRequest,
     RuntimeConnectRequest,
     RuntimeExtendRequest,
     SettingsUpdateRequest,
     TransparencyRepairRequest,
+    WorkerConnectRequest,
 )
 from src.assets.export_presets import (
     DEFAULT_MESHOPT_TARGET_ERROR,
@@ -70,6 +76,8 @@ async def get_bootstrap_state(mgr: StudioManager = Depends(get_manager)) -> dict
         },
         "preparation": mgr.get_preparation_status(),
         "runtime": mgr.db.get_runtime(),
+        "workers": mgr.db.list_workers(),
+        "intermediate_cache": mgr.intermediate_cache.get_cache_summary(),
         "settings": mgr.db.get_settings(),
         "jobs": mgr.db.list_jobs(limit=250),
         "collections": mgr.db.list_collections(),
@@ -100,8 +108,10 @@ async def stream_events(request: Request, mgr: StudioManager = Depends(get_manag
                 "type": "snapshot",
                 "data": {
                     "runtime": mgr.db.get_runtime(),
+                    "workers": mgr.db.list_workers(),
                     "settings": mgr.db.get_settings(),
                     "preparation": mgr.get_preparation_status(),
+                    "intermediate_cache": mgr.intermediate_cache.get_cache_summary(),
                 },
             }
             yield f"data: {json.dumps(initial)}\n\n"
@@ -199,10 +209,79 @@ async def runtime_extend(req: RuntimeExtendRequest, mgr: StudioManager = Depends
     return mgr.extend_idle_timer(req.extra_seconds)
 
 
+# --- Multi-Worker Pool ---
+@router.get("/workers")
+async def list_workers(mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    return {"workers": mgr.db.list_workers(), "runtime": mgr.db.get_runtime()}
+
+
+@router.post("/workers/connect-pool")
+async def connect_pool(req: PoolConnectRequest, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    try:
+        return await mgr.connect_pool(
+            mode=req.mode,
+            target_workers=req.target_workers,
+            gpu_type=req.gpu_type,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workers/disconnect-all")
+async def disconnect_all_workers(mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    try:
+        rt = await mgr.disconnect_all_workers(reason="Disconnected all workers by user")
+        return {"runtime": rt, "workers": mgr.db.list_workers()}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/workers/{worker_id}/connect")
+async def connect_single_worker(
+    worker_id: str,
+    req: WorkerConnectRequest = Body(default_factory=WorkerConnectRequest),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        w = await mgr.connect_worker(worker_id, req.gpu_type)
+        return {"worker": w, "runtime": mgr.db.get_runtime()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workers/{worker_id}/disconnect")
+async def disconnect_single_worker(worker_id: str, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    try:
+        w = await mgr.disconnect_worker(worker_id, reason="Disconnected by user")
+        return {"worker": w, "runtime": mgr.db.get_runtime()}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/workers/{worker_id}/reconnect")
+async def reconnect_single_worker(worker_id: str, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    try:
+        w = await mgr.reconnect_worker(worker_id)
+        return {"worker": w, "runtime": mgr.db.get_runtime()}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.patch("/settings")
 async def patch_settings(req: SettingsUpdateRequest, mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
     updates = req.model_dump(exclude_unset=True)
     return mgr.apply_settings_update(**updates)
+
+
+@router.post("/settings/reset-cu-tracking")
+async def reset_cu_tracking(mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    return mgr.reset_cumulative_cu_tracking()
 
 
 # --- Jobs & Assets ---
@@ -332,9 +411,129 @@ async def enqueue_job(
     mgr: StudioManager = Depends(get_manager),
 ) -> dict[str, Any]:
     try:
-        return mgr.approve_cutout_and_enqueue(job_id, model=req.model, params=req.params)
+        return mgr.approve_cutout_and_enqueue(
+            job_id,
+            model=req.model,
+            params=req.params,
+            auto_postprocess=req.auto_postprocess,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/batch-upload")
+async def batch_upload_jobs(
+    files: list[UploadFile] = File(...),
+    model: Literal["pixal3d", "pixal3d_multiview", "trellis2"] = Form("pixal3d"),
+    bg_mode: Literal["auto", "force", "skip"] = Form("auto"),
+    params_json: str = Form("{}"),
+    auto_postprocess_json: str = Form("{}"),
+    batch_name: str | None = Form(None),
+    collection_id: str | None = Form(None),
+    auto_approve: bool = Form(False),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        params = json.loads(params_json) if params_json else {}
+        auto_pp = json.loads(auto_postprocess_json) if auto_postprocess_json else {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}") from exc
+
+    file_pairs: list[tuple[str, bytes]] = []
+    for uf in files:
+        raw = await uf.read()
+        if raw:
+            file_pairs.append((uf.filename or "image.png", raw))
+    if not file_pairs:
+        raise HTTPException(status_code=400, detail="No non-empty image files uploaded.")
+
+    try:
+        return await mgr.batch_upload_and_prepare(
+            files=file_pairs,
+            model=model,
+            bg_mode=bg_mode,
+            params=params,
+            batch_name=batch_name,
+            collection_id=collection_id or None,
+            auto_approve=auto_approve,
+            auto_postprocess=auto_pp,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/batch-approve")
+async def batch_approve_jobs(
+    req: BatchApproveRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    return mgr.batch_approve_and_enqueue(
+        job_ids=req.job_ids,
+        shared_model=req.shared_model,
+        shared_params=req.shared_params,
+        shared_auto_postprocess=req.shared_auto_postprocess,
+        per_job_overrides=req.per_job_overrides,
+    )
+
+
+@router.patch("/jobs/{job_id}/overrides")
+async def patch_job_overrides(
+    job_id: str,
+    req: JobOverridesUpdateRequest,
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return mgr.update_job_overrides(
+            job_id,
+            model=req.model,
+            params=req.params,
+            auto_postprocess=req.auto_postprocess,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/resume")
+async def resume_job_checkpoint(
+    job_id: str,
+    req: ResumeCheckpointRequest = Body(default_factory=ResumeCheckpointRequest),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    try:
+        return mgr.resume_job_from_checkpoint(job_id, force_stage=req.force_stage)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/cache/intermediates")
+async def get_intermediate_cache_summary(mgr: StudioManager = Depends(get_manager)) -> dict[str, Any]:
+    return mgr.intermediate_cache.get_cache_summary()
+
+
+@router.post("/cache/intermediates/cleanup")
+async def cleanup_intermediate_cache(
+    req: IntermediateCacheCleanupRequest = Body(default_factory=IntermediateCacheCleanupRequest),
+    mgr: StudioManager = Depends(get_manager),
+) -> dict[str, Any]:
+    s = mgr.db.get_settings()
+    active_ids = {j["id"] for j in mgr.db.get_inflight_jobs()}
+    try:
+        res = mgr.intermediate_cache.cleanup_cache(
+            mode=req.mode,
+            retention_days=int(req.retention_days or s.get("intermediate_retention_days", 14)),
+            max_cache_gb=float(req.max_cache_gb or s.get("intermediate_max_cache_gb", 20.0)),
+            job_id=req.job_id,
+            active_job_ids=active_ids,
+            keep_stage4_only=req.keep_stage4_only,
+        )
+        mgr._broadcast_snapshot()
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

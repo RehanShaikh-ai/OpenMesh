@@ -12,13 +12,42 @@ from typing import AsyncIterator
 from src.config import StudioPaths
 
 
+_ALLOCATION_LIMIT_PATTERNS = (
+    "cannot connect to gpu backend",
+    "usage limit",
+    "too many sessions",
+    "maximum number of",
+    "quota",
+    "resource exhausted",
+    "no backend",
+    "gpu unavailable",
+    "limit exceeded",
+    "concurrent session",
+)
+
+
+def is_allocation_limit_error(err: Exception | str) -> bool:
+    low = str(err).lower()
+    return any(pat in low for pat in _ALLOCATION_LIMIT_PATTERNS)
+
+
 class ColabCLIError(RuntimeError):
-    def __init__(self, message: str, *, returncode: int = -1, stdout: str = "", stderr: str = "", auth_required: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        returncode: int = -1,
+        stdout: str = "",
+        stderr: str = "",
+        auth_required: bool = False,
+        allocation_limited: bool = False,
+    ) -> None:
         super().__init__(message)
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
         self.auth_required = auth_required
+        self.allocation_limited = allocation_limited or is_allocation_limit_error(message)
 
 
 @dataclass
@@ -111,12 +140,14 @@ class ColabCLI:
 
         if check and rc != 0:
             auth_req = _looks_like_auth_prompt(combined)
+            alloc_lim = is_allocation_limit_error(combined)
             raise ColabCLIError(
                 f"colab {' '.join(args)} exited with {rc}: {stderr.strip() or stdout.strip()}",
                 returncode=rc,
                 stdout=stdout,
                 stderr=stderr,
                 auth_required=auth_req,
+                allocation_limited=alloc_lim,
             )
         return rc, stdout, stderr
 

@@ -31,10 +31,30 @@ class SettingsUpdateRequest(BaseModel):
     disconnect_on_queue_complete: bool | None = None
     local_mirror_enabled: bool | None = None
     preferred_gpu: Literal["L4", "A100", "H100", "T4"] | None = None
-    ccu_budget_cap: float | None = Field(default=None, ge=1.0, le=1000.0)
+    ccu_cap_enabled: bool | None = None
+    ccu_cap_scope: Literal["session", "cumulative"] | None = None
+    ccu_budget_cap: float | None = Field(default=None, ge=0.5, le=10000.0)
+    ccu_warn_enabled: bool | None = None
+    ccu_warn_threshold: float | None = Field(default=None, ge=0.1, le=10000.0)
     default_generation_preset_id: str | None = Field(default=None, max_length=80)
     auto_orient_on_generate: bool | None = None
     auto_normalize_on_generate: bool | None = None
+    execution_mode: Literal["standard", "parallel", "adaptive"] | None = None
+    target_workers: int | None = Field(default=None, ge=1, le=3)
+    intermediate_sync_enabled: bool | None = None
+    intermediate_compression: Literal["zstd", "none"] | None = None
+    intermediate_retention_days: int | None = Field(default=None, ge=1, le=365)
+    intermediate_max_cache_gb: float | None = Field(default=None, ge=0.1, le=500.0)
+
+
+class PoolConnectRequest(BaseModel):
+    mode: Literal["standard", "parallel", "adaptive"] | None = None
+    target_workers: int | None = Field(default=None, ge=1, le=3)
+    gpu_type: Literal["L4", "A100", "H100", "T4"] | None = None
+
+
+class WorkerConnectRequest(BaseModel):
+    gpu_type: Literal["L4", "A100", "H100", "T4"] | None = None
 
 
 class ReprocessCutoutRequest(BaseModel):
@@ -44,6 +64,33 @@ class ReprocessCutoutRequest(BaseModel):
 class EnqueueJobRequest(BaseModel):
     model: Literal["pixal3d", "pixal3d_multiview", "trellis2"] | None = None
     params: dict[str, Any] | None = None
+    auto_postprocess: dict[str, Any] | None = None
+
+
+class BatchApproveRequest(BaseModel):
+    job_ids: list[str] = Field(..., min_length=1, max_length=500)
+    shared_model: Literal["pixal3d", "pixal3d_multiview", "trellis2"] | None = None
+    shared_params: dict[str, Any] | None = None
+    shared_auto_postprocess: dict[str, Any] | None = None
+    per_job_overrides: dict[str, dict[str, Any]] | None = None
+
+
+class JobOverridesUpdateRequest(BaseModel):
+    model: Literal["pixal3d", "pixal3d_multiview", "trellis2"] | None = None
+    params: dict[str, Any] | None = None
+    auto_postprocess: dict[str, Any] | None = None
+
+
+class ResumeCheckpointRequest(BaseModel):
+    force_stage: Literal["stage1_structure", "stage2_shape_512", "stage3_shape_hr", "stage4_intermediates"] | None = None
+
+
+class IntermediateCacheCleanupRequest(BaseModel):
+    mode: Literal["expired", "lru_to_budget", "all", "job"] = "expired"
+    retention_days: int | None = Field(default=None, ge=1, le=365)
+    max_cache_gb: float | None = Field(default=None, ge=0.05, le=500.0)
+    job_id: str | None = None
+    keep_stage4_only: bool = False
 
 
 class MultiviewUpdateRequest(BaseModel):
