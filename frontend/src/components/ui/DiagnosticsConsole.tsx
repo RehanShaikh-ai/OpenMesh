@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
-  ChevronDown,
   ChevronUp,
   Copy,
   Play,
@@ -21,6 +20,7 @@ import type {
   WorkerState,
 } from "../../types";
 import { formatAssetTitle } from "../../utils/assetTitle";
+import { useExitPresence } from "../../hooks/useExitPresence";
 
 interface Props {
   open: boolean;
@@ -39,6 +39,7 @@ interface Props {
 }
 
 type LogFilter = "all" | "error" | "warn" | "info" | "comfyui" | "transfer";
+const EMPTY_LOGS: JobEventLog[] = [];
 
 function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -71,8 +72,12 @@ export const DiagnosticsConsole: React.FC<Props> = ({
   onRetryJob,
   onRefresh,
 }) => {
-  const [logs, setLogs] = useState<JobEventLog[]>([]);
-  const [logError, setLogError] = useState<string | null>(null);
+  const { present, exitClass, exitProps } = useExitPresence(open);
+  const [logResult, setLogResult] = useState<{
+    jobId: string;
+    events: JobEventLog[];
+    error: string | null;
+  } | null>(null);
   const [selectedWorkerTab, setSelectedWorkerTab] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [levelFilter, setLevelFilter] = useState<LogFilter>("all");
@@ -94,6 +99,10 @@ export const DiagnosticsConsole: React.FC<Props> = ({
       ? jobs.find((j) => j.id === selectedWorker.active_job_id) || job
       : job;
   const displayJob = selectedWorkerTab === "all" ? job : workerJob;
+  const currentLogs = logResult?.jobId === displayJob?.id ? logResult : null;
+  const logs = currentLogs?.events ?? EMPTY_LOGS;
+  const logError = currentLogs?.error;
+  const logsLoading = Boolean(displayJob && !currentLogs);
 
   const isRunning =
     displayJob !== null &&
@@ -121,21 +130,22 @@ export const DiagnosticsConsole: React.FC<Props> = ({
   }, [displayJob?.stage, displayJob?.sampler_step, displayJob?.sampler_total_steps]);
 
   useEffect(() => {
-    if (!open || !displayJob) {
-      if (!displayJob) setLogs([]);
-      return;
-    }
+    if (!open || !displayJob) return;
+    const jobId = displayJob.id;
     let active = true;
     const load = async () => {
       try {
-        const res = await studioApi.getJobLogs(displayJob.id);
+        const res = await studioApi.getJobLogs(jobId);
         if (active) {
-          setLogs(res.events);
-          setLogError(null);
+          setLogResult({ jobId, events: res.events, error: null });
         }
       } catch (e) {
         if (active) {
-          setLogError(e instanceof Error ? e.message : "Unable to load execution logs");
+          setLogResult((previous) => ({
+            jobId,
+            events: previous?.jobId === jobId ? previous.events : EMPTY_LOGS,
+            error: e instanceof Error ? e.message : "Unable to load execution logs",
+          }));
         }
       }
     };
@@ -214,7 +224,11 @@ export const DiagnosticsConsole: React.FC<Props> = ({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      setLogError("Clipboard permission denied");
+      setLogResult((previous) =>
+        previous && previous.jobId === displayJob?.id
+          ? { ...previous, error: "Clipboard permission denied" }
+          : previous
+      );
     }
   };
 
@@ -266,7 +280,7 @@ export const DiagnosticsConsole: React.FC<Props> = ({
     <section
       id="diagnostics-console"
       className={`diagnostics-dock ${open ? "is-open" : "is-collapsed"} ${dragging ? "is-resizing" : ""}`}
-      style={open ? { height: `${height}px` } : undefined}
+      style={{ "--console-height": `${height}px` } as React.CSSProperties}
       aria-label="Diagnostics Console"
     >
       {open && (
@@ -315,7 +329,7 @@ export const DiagnosticsConsole: React.FC<Props> = ({
           >
             <Terminal size={14} aria-hidden="true" />
             <span>Console</span>
-            {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronUp size={14} aria-hidden="true" />}
+            <ChevronUp className="console-chevron" size={14} aria-hidden="true" />
           </button>
 
           <span className="console-sep" aria-hidden="true" />
@@ -353,8 +367,8 @@ export const DiagnosticsConsole: React.FC<Props> = ({
         </div>
       </div>
 
-      {open && (
-        <div id="diagnostics-console-body" className="console-body">
+      {present && (
+        <div id="diagnostics-console-body" className={`console-body${exitClass}`} {...exitProps}>
           {/* Toolbar: Worker tabs + Search + Filters + Auto-scroll + Copy */}
           <div className="console-toolbar">
             <div className="console-toolbar-group">
@@ -510,7 +524,9 @@ export const DiagnosticsConsole: React.FC<Props> = ({
               <div className="console-empty">
                 Select or start a job to inspect live ComfyUI execution, model cache downloads, and transfer events.
               </div>
-            ) : filteredLogs.length === 0 ? (
+            ) : logsLoading ? (
+              <div className="console-empty" role="status">Loading execution logs…</div>
+            ) : filteredLogs.length === 0 && !logError ? (
               <div className="console-empty">
                 {logs.length === 0
                   ? `No execution events recorded yet for ${activeJobLabel}.`
@@ -530,7 +546,7 @@ export const DiagnosticsConsole: React.FC<Props> = ({
 
           <div className="console-foot">
             <span className="mono-xs muted-text">
-              {filteredLogs.length} / {logs.length} events
+              {currentLogs && (!logError || logs.length > 0) ? `${filteredLogs.length} / ${logs.length} events` : "—"}
             </span>
             {displayJob?.transfer_bytes_total &&
             ["PREPARING_MODELS", "TRANSFERRING_GLB"].includes(displayJob.status) ? (

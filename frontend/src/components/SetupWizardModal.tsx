@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { CheckCircle2, ExternalLink, HardDrive, KeyRound, Loader2, ShieldCheck, X } from "lucide-react";
 import { studioApi } from "../api";
+import { useExitPresence } from "../hooks/useExitPresence";
 import type { GoogleAuthStatus, PreparationState, StudioSettings } from "../types";
 
 interface Props {
@@ -37,7 +38,8 @@ export const SetupWizardModal: React.FC<Props> = ({
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  if (!open) return null;
+  const { present, exitClass, exitProps } = useExitPresence(open);
+  if (!present) return null;
 
   const gStatus = google.awaiting_code || google.authenticated ? google : authState;
   const cacheReady = preparation.cache.birefnet_cached && preparation.cache.worker_bundle_cached;
@@ -117,7 +119,7 @@ export const SetupWizardModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
+    <div className={`modal-backdrop${exitClass}`} {...exitProps} role="dialog" aria-modal={open || undefined}>
       <div className="modal-card">
         <div className="modal-header">
           <div>

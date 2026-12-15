@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -99,6 +99,18 @@ function getJobSizeBytes(j: JobRecord, storage: LibraryStorageSummary | null): n
   return masterBytes + derivBytes;
 }
 
+function LibraryThumbnail({ src, alt }: { src: string; alt: string }) {
+  const [ready, setReady] = useState(false);
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={`lib-thumb checkerboard${ready ? " is-ready" : ""}`}
+      onLoad={() => setReady(true)}
+    />
+  );
+}
+
 export const AssetLibraryDrawer: React.FC<Props> = ({
   open,
   embedded = false,
@@ -131,6 +143,8 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
   const [nameDraft, setNameDraft] = useState("");
 
   const [storage, setStorage] = useState<LibraryStorageSummary | null>(null);
+  const [storageLoading, setStorageLoading] = useState(true);
+  const openRef = useRef(open);
   const [busy, setBusy] = useState(false);
 
   const [newColOpen, setNewColOpen] = useState(false);
@@ -149,12 +163,18 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
     onConfirm: () => Promise<void>;
   } | null>(null);
 
+  useLayoutEffect(() => {
+    openRef.current = open;
+  }, [open]);
+
   const loadStorage = useCallback(async () => {
     try {
       const s = await studioApi.getLibraryStorage();
-      setStorage(s);
+      if (openRef.current) setStorage(s);
     } catch {
       // Non-fatal
+    } finally {
+      if (openRef.current) setStorageLoading(false);
     }
   }, []);
 
@@ -251,8 +271,6 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
       return { key, lead: sorted[0], versions: sorted };
     });
   }, [filteredJobs, groupVersions]);
-
-  if (!open) return null;
 
   const selectedList = Object.keys(selectedIds).filter((id) => selectedIds[id]);
   const selectedDeletable = selectedList.filter((id) => {
@@ -442,6 +460,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
     const bytes = getJobSizeBytes(j, storage);
     const isSelected = Boolean(selectedIds[j.id]);
     const displayName = getJobDisplayName(j);
+    const thumbnailUrl = `/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}?t=${j.updated_at}`;
 
     const isMenuOpen = openMenuJobId === j.id;
 
@@ -472,11 +491,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             }}
             aria-label={`Open ${displayName} in 3D Stage`}
           >
-            <img
-              src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}?t=${j.updated_at}`}
-              alt={displayName}
-              className="lib-thumb checkerboard"
-            />
+            <LibraryThumbnail key={thumbnailUrl} src={thumbnailUrl} alt={displayName} />
           </button>
           <button
             type="button"
@@ -1040,7 +1055,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
       <div className="lib-footer">
         <div className="row-between">
           <span className="mono-xs muted-text">
-            Storage: {storage ? formatBytes(storage.total_bytes) : "—"}
+            {storage ? `Storage: ${formatBytes(storage.total_bytes)}` : storageLoading ? "Measuring storage…" : "Storage: —"}
           </span>
           {storage && storage.failed_cancelled_count > 0 && (
             <button

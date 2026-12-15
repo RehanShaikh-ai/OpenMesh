@@ -1169,6 +1169,7 @@ export const Viewport3D: React.FC<Props> = ({
     }
 
     let cancelled = false;
+    let assetReveal: Animation | undefined;
     setLoadingGlb(true);
     setLoadProgressPct(null);
     const loader = new GLTFLoader();
@@ -1317,6 +1318,13 @@ export const Viewport3D: React.FC<Props> = ({
           setShading("pbr");
           resetCamera();
           setLoadErr(null);
+
+          const canvas = rendererRef.current?.domElement;
+          const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          assetReveal = canvas?.animate(
+            [{ opacity: reducedMotion ? 0.78 : 0.32 }, { opacity: 1 }],
+            { duration: reducedMotion ? 90 : 240, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+          );
         } catch (err) {
           setLoadErr(
             err instanceof Error
@@ -1347,6 +1355,7 @@ export const Viewport3D: React.FC<Props> = ({
 
     return () => {
       cancelled = true;
+      assetReveal?.cancel();
       cleanupCurrent();
     };
   }, [glbUrl]);

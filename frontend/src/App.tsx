@@ -999,7 +999,7 @@ export const App: React.FC = () => {
             onClose={() => setActiveWorkspace("stage")}
           >
             <AssetLibraryDrawer
-              open
+              open={activeWorkspace === "library"}
               embedded
               galleryMode
               onClose={() => setActiveWorkspace("stage")}

@@ -84,6 +84,7 @@
   --ease-decel: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 140ms;
   --duration-base: 200ms;
+  --duration-exit: 120ms;
 
   font-family: var(--font-sans);
   color-scheme: dark;

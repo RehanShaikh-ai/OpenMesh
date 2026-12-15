@@ -1,6 +1,7 @@
 ﻿import React from "react";
 import { X } from "lucide-react";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
+import { useExitPresence } from "../../hooks/useExitPresence";
 
 interface Props {
   open: boolean;
@@ -19,11 +20,13 @@ export const ExportDialog: React.FC<Props> = ({
 }) => {
   useEscapeKey(open, onClose);
 
-  if (!open) return null;
+  const { present, exitClass, exitProps } = useExitPresence(open);
+  if (!present) return null;
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${exitClass}`}
+      {...exitProps}
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -32,7 +35,7 @@ export const ExportDialog: React.FC<Props> = ({
       <div
         className="om-dialog"
         role="dialog"
-        aria-modal="true"
+        aria-modal={open || undefined}
         aria-labelledby="export-dialog-title"
       >
         <header className="om-dialog-head">

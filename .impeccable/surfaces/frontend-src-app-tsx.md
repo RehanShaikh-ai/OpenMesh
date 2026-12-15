@@ -15,6 +15,7 @@ related_targets:
 
 ## Direction contract
 
+- **MODE:** Operate. Keep dock and workspace transitions brief, with feedback tied to selection and mesh readiness.
 - **THESIS:** OpenMesh Studio pairs a Swiss Architectural Workbench with tactile Creative Interactive Controls inside a calibrated Graphite & Jade multi-zone workstation: left-docked `Create`, central `#101112` 3D stage, right-docked `Refine`, stage-preserving overlays (`Library` 4-column gallery, `Compute` and `Settings` 2-column workspaces), focused `Export` modal dialog, and a full-width resizable bottom diagnostics console.
 - **OWN-WORLD:** Graphite & Jade dark workbench (`#101112` viewport, `#18191b` panels, `#131416` inset wells, `#232527` elevated controls, `#2a2d30` hover, `#383b3e` hairlines, `#e8e9e6` ink, `#909590` muted ink, `#73c7b2` jade selection/action, `#f2bb8d` amber caution, `#e57a74` error) set in locally hosted `Sofia Sans SemiCondensed`, `Sofia Sans`, and `Sometype Mono`.
 - **STORY:** A creator lands in an unobstructed 3D stage with `Create` ready on the left and `Refine` on the right; switches effortlessly to `Library`, `Export`, `Compute`, or `Settings` while preserving WebGL camera/scene state underneath; adjusts LookDev with tactile `ScrubField` wells and 3D-lit sphere swatches; and diagnoses pipeline runs in the full-width bottom `DiagnosticsConsole`.

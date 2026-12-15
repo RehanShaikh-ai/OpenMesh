@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowLeft, X } from "lucide-react";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
+import { useExitPresence } from "../../hooks/useExitPresence";
 
 interface Props {
   open: boolean;
@@ -21,10 +22,11 @@ export const WorkspaceOverlay: React.FC<Props> = ({
 }) => {
   useEscapeKey(open, onClose, true);
 
-  if (!open) return null;
+  const { present, exitClass, exitProps } = useExitPresence(open);
+  if (!present) return null;
 
   return (
-    <section className="workspace-overlay" role="region" aria-label={`${title} workspace`}>
+    <section className={`workspace-overlay${exitClass}`} {...exitProps} role="region" aria-label={`${title} workspace`}>
       <header className="workspace-overlay-head">
         <div className="workspace-overlay-title-group">
           <button

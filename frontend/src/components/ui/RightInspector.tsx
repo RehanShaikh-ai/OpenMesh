@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useExitPresence } from "../../hooks/useExitPresence";
 
 interface Props {
   open: boolean;
@@ -25,6 +26,7 @@ export const RightInspector: React.FC<Props> = ({
   subtitle,
   children,
 }) => {
+  const { present, exitClass, exitProps } = useExitPresence(open);
   const [dragging, setDragging] = useState(false);
   const startXRef = useRef(0);
   const startWidthRef = useRef(width);
@@ -64,14 +66,15 @@ export const RightInspector: React.FC<Props> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!present) return null;
 
   return (
     <>
-      <div className="drawer-mobile-backdrop" onClick={onClose} aria-hidden="true" />
+      {open && <div className="drawer-mobile-backdrop" onClick={onClose} aria-hidden="true" />}
       <aside
         id="right-refine-panel"
-        className={`right-inspector ${dragging ? "is-resizing" : ""}`}
+        className={`right-inspector${dragging ? " is-resizing" : ""}${exitClass}`}
+        {...exitProps}
         style={{ width: `${width}px` }}
         aria-label={`${title} inspector`}
       >
