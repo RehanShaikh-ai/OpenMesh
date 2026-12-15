@@ -4,7 +4,6 @@ import {
   Compass,
   Loader2,
   Maximize2,
-  Move3d,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -30,6 +29,7 @@ export const DEFAULT_TRANSFORM_CONFIG: TransformConfig = {
 
 interface Props {
   open: boolean;
+  embedded?: boolean;
   onClose: () => void;
   job: JobRecord | null;
   transformConfig: TransformConfig;
@@ -81,6 +81,7 @@ function computeAlignedDimensions(
 
 export const TransformPanel: React.FC<Props> = ({
   open,
+  embedded = false,
   onClose,
   job,
   transformConfig,
@@ -231,12 +232,11 @@ export const TransformPanel: React.FC<Props> = ({
   };
 
   return (
-    <aside className="side-drawer drawer-right lookdev-drawer" aria-label="Orientation and Transform Tools">
-      <div className="drawer-header">
-        <div className="drawer-title">
-          <Move3d size={15} />
-          <span>Orientation & Transform</span>
-        </div>
+    <div className={embedded ? "embedded-panel-body" : "side-drawer drawer-right lookdev-drawer"} aria-label="Orientation and Transform Tools">
+      <div className={embedded ? "embedded-subtoolbar" : "drawer-header"}>
+        <span className={embedded ? "muted-xs" : "drawer-title"}>
+          {embedded ? "Non-destructive placement" : "Orientation & Transform"}
+        </span>
         <div className="drawer-header-actions">
           <button
             type="button"
@@ -244,6 +244,7 @@ export const TransformPanel: React.FC<Props> = ({
             onClick={onUndo}
             disabled={!canUndo}
             title="Undo transform"
+            aria-label="Undo transform"
           >
             <Undo2 size={14} />
           </button>
@@ -253,6 +254,7 @@ export const TransformPanel: React.FC<Props> = ({
             onClick={onRedo}
             disabled={!canRedo}
             title="Redo transform"
+            aria-label="Redo transform"
           >
             <Redo2 size={14} />
           </button>
@@ -261,12 +263,15 @@ export const TransformPanel: React.FC<Props> = ({
             className="icon-btn"
             onClick={onReset}
             title="Reset all transforms"
+            aria-label="Reset transforms"
           >
             <RotateCcw size={14} />
           </button>
-          <button type="button" className="icon-btn" onClick={onClose} title="Close">
-            <X size={15} />
-          </button>
+          {!embedded && (
+            <button type="button" className="icon-btn" onClick={onClose} title="Close" aria-label="Close Transform">
+              <X size={15} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -465,6 +470,6 @@ export const TransformPanel: React.FC<Props> = ({
           </span>
         </div>
       </div>
-    </aside>
+    </div>
   );
 };

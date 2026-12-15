@@ -732,7 +732,7 @@ export const Viewport3D: React.FC<Props> = ({
     const height = Math.max(1, container.clientHeight);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0d0e10);
+    scene.background = new THREE.Color(0x101112);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.01, 100);
     camera.position.set(1.35, 0.85, 1.65);
@@ -753,7 +753,7 @@ export const Viewport3D: React.FC<Props> = ({
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
 
-    const grid = new THREE.GridHelper(4, 24, 0x262930, 0x17191e);
+    const grid = new THREE.GridHelper(4, 24, 0x2a2d30, 0x1a1c1e);
     grid.position.y = -0.5;
     scene.add(grid);
 
@@ -972,6 +972,7 @@ export const Viewport3D: React.FC<Props> = ({
       composerRef.current?.setSize(w, h);
       beforeComposerRef.current?.setSize(w, h);
       bloomPassRef.current?.setSize(w, h);
+      renderFrameNow();
     });
     ro.observe(container);
 
@@ -1489,7 +1490,7 @@ export const Viewport3D: React.FC<Props> = ({
   const activeChannelMeta = CHANNEL_MODES.find((m) => m.key === shading);
 
   return (
-    <main className="viewport-area">
+    <main id="main-viewport" className="viewport-area" tabIndex={-1}>
       <div className={`viewport-stage ${splitRef && job ? "split-active" : ""}`}>
         {splitRef && job && (
           <div className="reference-pane checkerboard">
@@ -1561,16 +1562,16 @@ export const Viewport3D: React.FC<Props> = ({
 
           {!glbUrl && !loadingGlb && (
             <div className="viewport-placeholder">
-              <Box size={32} className="muted-icon" />
-              <h2>{job ? job.source_filename : "Viewport Ready"}</h2>
+              <Box size={32} className="muted-icon" aria-hidden="true" />
+              <h2>{job ? job.source_filename : "3D Stage Ready"}</h2>
               <p className="muted-sm">
                 {job
                   ? `${job.stage}${job.stage_detail ? ` · ${job.stage_detail}` : ""}`
-                  : "Open Create to upload a reference image and generate a 3D asset."}
+                  : "Upload a reference photo in Create to generate your first 3D asset."}
               </p>
               {!job && onOpenCreate && (
                 <button type="button" className="btn btn-primary btn-sm" onClick={onOpenCreate}>
-                  Open Create Drawer
+                  Create 3D Asset
                 </button>
               )}
             </div>
@@ -1958,18 +1959,18 @@ export const Viewport3D: React.FC<Props> = ({
                 disabled={!glbUrl}
                 title="Orientation, ground alignment, and transform tools"
               >
-                <Move3d size={13} />
-                <span>Transform</span>
+                <Move3d size={14} aria-hidden="true" />
+                <span>Orientation</span>
               </button>
 
               <button
                 type="button"
                 className={`vp-btn ${lookDevOpen ? "active" : ""}`}
                 onClick={onToggleLookDev}
-                title="Open non-destructive Look Development studio"
+                title="Open Appearance & Look Development controls"
               >
-                <SlidersHorizontal size={13} />
-                <span>Look Dev</span>
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>Appearance</span>
               </button>
 
               <button
@@ -1979,7 +1980,7 @@ export const Viewport3D: React.FC<Props> = ({
                 disabled={!glbUrl}
                 title="Toggle Before / After Look Comparison (Off → Split → Neutral)"
               >
-                <SplitSquareHorizontal size={13} />
+                <SplitSquareHorizontal size={14} aria-hidden="true" />
                 <span>
                   {compareMode === "split"
                     ? "Split"
@@ -1995,8 +1996,9 @@ export const Viewport3D: React.FC<Props> = ({
                 onClick={() => setTurntable((t) => !t)}
                 disabled={!glbUrl}
                 title="Auto-turntable"
+                aria-label="Toggle auto-turntable"
               >
-                <RotateCw size={13} />
+                <RotateCw size={14} aria-hidden="true" />
               </button>
 
               <button
@@ -2005,8 +2007,9 @@ export const Viewport3D: React.FC<Props> = ({
                 onClick={() => setSplitRef((s) => !s)}
                 disabled={!job}
                 title="Side-by-side reference image"
+                aria-label="Toggle side-by-side reference image"
               >
-                <Columns2 size={13} />
+                <Columns2 size={14} aria-hidden="true" />
               </button>
 
               <button
@@ -2015,8 +2018,9 @@ export const Viewport3D: React.FC<Props> = ({
                 onClick={resetCamera}
                 disabled={!glbUrl}
                 title="Reset camera"
+                aria-label="Reset camera"
               >
-                <RefreshCcw size={13} />
+                <RefreshCcw size={14} aria-hidden="true" />
               </button>
 
               {qr && (

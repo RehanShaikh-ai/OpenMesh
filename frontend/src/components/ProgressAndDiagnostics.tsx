@@ -12,6 +12,7 @@ import type {
 
 interface Props {
   open: boolean;
+  embedded?: boolean;
   onClose: () => void;
   job: JobRecord | null;
   jobs?: JobRecord[];
@@ -21,6 +22,13 @@ interface Props {
   settings: StudioSettings;
   onRetryJob: (job: JobRecord) => void;
   onRefresh?: () => Promise<void>;
+}
+
+function formatJobModel(model: string): string {
+  if (model === "pixal3d") return "Pixal3D";
+  if (model === "pixal3d_multiview") return "Pixal3D Multi-View";
+  if (model === "trellis2") return "TRELLIS.2";
+  return model;
 }
 
 function formatDuration(seconds: number): string {
@@ -41,6 +49,7 @@ function formatBytes(bytes: number | null): string {
 
 export const ProgressAndDiagnostics: React.FC<Props> = ({
   open,
+  embedded = false,
   onClose,
   job,
   jobs = [],
@@ -155,13 +164,13 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
   const hasCheckpoints = Boolean(displayJob && Object.keys(displayJob.checkpoint_manifest || {}).length > 0);
 
   return (
-    <section className="bottom-drawer" aria-label="Runtime Diagnostics">
-      <div className="drawer-header">
+    <section className={embedded ? "inspector-section embedded-diagnostics" : "bottom-drawer"} aria-label="Runtime Diagnostics">
+      <div className={embedded ? "section-header-row" : "drawer-header"}>
         <div className="row-gap">
-          <span className="drawer-title">
+          <span className={embedded ? "section-heading" : "drawer-title"}>
             {displayJob
-              ? `${displayJob.model.toUpperCase()} · ${displayJob.stage}`
-              : selectedWorker?.status_detail || runtime.status_detail || "Diagnostics"}
+              ? `${formatJobModel(displayJob.model)} · ${displayJob.stage}`
+              : selectedWorker?.status_detail || runtime.status_detail || "Live Telemetry"}
           </span>
           {workers.length > 0 && (
             <div className="segmented-sm" role="tablist" aria-label="Worker Diagnostics Filter">
@@ -190,9 +199,15 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
 
         <div className="row-gap">
           {displayJob?.assigned_worker_id && (
-            <span className="worker-tag-xs">{displayJob.assigned_worker_id.replace("worker-", "W")}</span>
+            <span className="worker-tag-xs">
+              {displayJob.assigned_worker_id.replace("worker-", "Worker ")}
+            </span>
           )}
-          {displayJob?.cache_status && <span className="mono-xs muted-text">Cache: {displayJob.cache_status}</span>}
+          {displayJob?.cache_status && (
+            <span className="mono-xs muted-text">
+              Cache: {displayJob.cache_status.toLowerCase().replace(/_/g, " ")}
+            </span>
+          )}
           {displayJob?.sampler_step !== null && displayJob?.sampler_total_steps ? (
             <span className="mono-xs">
               Step {displayJob.sampler_step}/{displayJob.sampler_total_steps}
@@ -211,9 +226,11 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
               {isRunning && measuredEtaSec !== null ? ` · ETA ~${formatDuration(measuredEtaSec)}` : ""}
             </span>
           )}
-          <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Diagnostics">
-            <X size={15} />
-          </button>
+          {!embedded && (
+            <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Diagnostics">
+              <X size={15} />
+            </button>
+          )}
         </div>
       </div>
 

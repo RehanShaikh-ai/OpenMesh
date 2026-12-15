@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { X } from "lucide-react";
 import { studioApi } from "./api";
 import { AssetLibraryDrawer } from "./components/AssetLibraryDrawer";
+import { ComputePanel } from "./components/ComputePanel";
 import { CreateAndQueuePanel } from "./components/CreateAndQueuePanel";
-import { LookDevPanel } from "./components/LookDevPanel";
-import { ProgressAndDiagnostics } from "./components/ProgressAndDiagnostics";
-import { RuntimeHeader } from "./components/RuntimeHeader";
+import { ExportPanel } from "./components/ExportPanel";
+import { RefinePanel } from "./components/RefinePanel";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { SetupWizardModal } from "./components/SetupWizardModal";
-import { DEFAULT_TRANSFORM_CONFIG, TransformPanel } from "./components/TransformPanel";
+import { DEFAULT_TRANSFORM_CONFIG } from "./components/TransformPanel";
+import { RightInspector } from "./components/ui/RightInspector";
+import { WorkspaceTopBar } from "./components/ui/WorkspaceTopBar";
 import { Viewport3D } from "./components/Viewport3D";
 import {
   BUILTIN_GENERATION_PRESETS,
@@ -34,11 +37,28 @@ import {
   type BootstrapPayload,
   type GenerationParams,
   type GenerationPresetRecord,
+  type InspectorTab,
   type JobRecord,
   type ModelId,
+  type RefineSubTab,
   type TransformConfig,
   type TransformGizmoMode,
 } from "./types";
+
+const INSPECTOR_WIDTH_STORAGE_KEY = "openmesh.inspectorWidth";
+const DEFAULT_INSPECTOR_WIDTH = 376;
+
+function loadStoredInspectorWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(INSPECTOR_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_INSPECTOR_WIDTH;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 540) return parsed;
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_INSPECTOR_WIDTH;
+}
 
 function cloneTransform(t: TransformConfig): TransformConfig {
   return {
@@ -49,16 +69,27 @@ function cloneTransform(t: TransformConfig): TransformConfig {
   };
 }
 
+const TAB_META: Record<InspectorTab, { title: string; subtitle: string }> = {
+  create: { title: "Create", subtitle: "Upload references and queue 3D jobs" },
+  library: { title: "Library", subtitle: "Browse assets, collections, and versions" },
+  refine: { title: "Refine", subtitle: "Appearance, orientation, and mesh cleanup" },
+  export: { title: "Export", subtitle: "Download master and optimized GLB variants" },
+  compute: { title: "Compute", subtitle: "GPU pool, usage guardrails, and telemetry" },
+  settings: { title: "Settings", subtitle: "Accounts, local cache, and storage health" },
+};
+
 export const App: React.FC = () => {
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [activeVariant, setActiveVariant] = useState<string>("master");
   const [setupOpen, setSetupOpen] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [lookDevOpen, setLookDevOpen] = useState(false);
-  const [transformOpen, setTransformOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+
+  // Unified Direction A Inspector State
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("create");
+  const [refineSubTab, setRefineSubTab] = useState<RefineSubTab>("appearance");
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() => loadStoredInspectorWidth());
+
   const [toastError, setToastError] = useState<string | null>(null);
   const [didInitialBootstrap, setDidInitialBootstrap] = useState(false);
 
@@ -84,7 +115,7 @@ export const App: React.FC = () => {
   const [gizmoMode, setGizmoMode] = useState<TransformGizmoMode>("off");
   const [rawDimensions, setRawDimensions] = useState<[number, number, number] | null>(null);
 
-  // Generation Presets & Create State (strictly separate from LookDev)
+  // Generation Presets & Create State
   const [genModel, setGenModel] = useState<ModelId>("pixal3d");
   const [genParams, setGenParams] = useState<GenerationParams>(() => ({ ...MAX_QUALITY_DEFAULTS }));
   const [genRandomSeed, setGenRandomSeed] = useState<boolean>(true);
@@ -96,6 +127,20 @@ export const App: React.FC = () => {
   const saveTransformTimerRef = useRef<number | null>(null);
   const hydratingJobLookRef = useRef<boolean>(false);
   const hydratingJobTransformRef = useRef<boolean>(false);
+
+  const handleInspectorWidthChange = useCallback((next: number) => {
+    const clamped = Math.max(300, Math.min(540, Math.round(next)));
+    setInspectorWidth(clamped);
+    try {
+      window.localStorage.setItem(INSPECTOR_WIDTH_STORAGE_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleResetInspectorWidth = useCallback(() => {
+    handleInspectorWidthChange(DEFAULT_INSPECTOR_WIDTH);
+  }, [handleInspectorWidthChange]);
 
   const refresh = useCallback(async () => {
     try {
@@ -115,19 +160,20 @@ export const App: React.FC = () => {
 
       if (!didInitialBootstrap) {
         setDidInitialBootstrap(true);
-        if (!boot.auth.google.authenticated || !boot.preparation.cache.birefnet_cached) {
-          setSetupOpen(true);
-        }
-        const hasCompletedOrActive = boot.jobs.some((j) =>
-          ["COMPLETED", "PREPARING_MODELS", "RUNNING", "TRANSFERRING_GLB", "VALIDATING"].includes(
-            j.status
-          )
+        const hasCompleted = boot.jobs.some((j) => j.status === "COMPLETED");
+        const hasActive = boot.jobs.some((j) =>
+          ["PREPARING_MODELS", "RUNNING", "TRANSFERRING_GLB", "VALIDATING"].includes(j.status)
         );
-        if (!hasCompletedOrActive) {
-          setCreateOpen(true);
+        if (hasActive) {
+          setInspectorTab("compute");
+        } else if (hasCompleted) {
+          setInspectorTab("refine");
+        } else if (!boot.auth.google.authenticated || !boot.preparation.cache.birefnet_cached) {
+          setInspectorTab("settings");
+        } else {
+          setInspectorTab("create");
         }
 
-        // Apply preferred default generation preset from studio settings
         const defId = boot.settings.default_generation_preset_id || "maximum_quality";
         const allGen = [...BUILTIN_GENERATION_PRESETS, ...loadedGenPresets];
         const foundDef =
@@ -480,9 +526,34 @@ export const App: React.FC = () => {
       setGenRandomSeed(false);
     }
     setActiveGenPresetId(typeof raw._preset_id === "string" ? raw._preset_id : null);
-    setCreateOpen(true);
-    setHistoryOpen(false);
+    setInspectorTab("create");
+    setInspectorOpen(true);
   }, []);
+
+  const handleSelectTopTab = useCallback(
+    (tab: InspectorTab) => {
+      if (inspectorOpen && inspectorTab === tab) {
+        setInspectorOpen(false);
+      } else {
+        setInspectorTab(tab);
+        setInspectorOpen(true);
+      }
+    },
+    [inspectorOpen, inspectorTab]
+  );
+
+  const openRefineSubTab = useCallback(
+    (sub: RefineSubTab) => {
+      if (inspectorOpen && inspectorTab === "refine" && refineSubTab === sub) {
+        setInspectorOpen(false);
+      } else {
+        setInspectorTab("refine");
+        setRefineSubTab(sub);
+        setInspectorOpen(true);
+      }
+    },
+    [inspectorOpen, inspectorTab, refineSubTab]
+  );
 
   if (!data) {
     return (
@@ -491,6 +562,14 @@ export const App: React.FC = () => {
       </div>
     );
   }
+
+  const workers = data.workers || [];
+  const activeWorkersCount =
+    workers.length > 0
+      ? workers.filter((w) =>
+          ["ALLOCATING", "BOOTSTRAPPING", "ACTIVE_IDLE", "ACTIVE_BUSY", "RECONNECTING"].includes(w.status)
+        ).length
+      : data.runtime.active_workers_count || 0;
 
   const handleRetryJob = async (job: JobRecord) => {
     try {
@@ -502,95 +581,57 @@ export const App: React.FC = () => {
     }
   };
 
-  const openRightDrawer = (which: "lookdev" | "transform" | "history") => {
-    if (which === "lookdev") {
-      setLookDevOpen((v) => {
-        const next = !v;
-        if (next) {
-          setTransformOpen(false);
-          setHistoryOpen(false);
-        }
-        return next;
-      });
-    } else if (which === "transform") {
-      setTransformOpen((v) => {
-        const next = !v;
-        if (next) {
-          setLookDevOpen(false);
-          setHistoryOpen(false);
-        }
-        return next;
-      });
-    } else {
-      setHistoryOpen((v) => {
-        const next = !v;
-        if (next) {
-          setLookDevOpen(false);
-          setTransformOpen(false);
-        }
-        return next;
-      });
-    }
-  };
+  const lookDevActive = inspectorOpen && inspectorTab === "refine" && refineSubTab === "appearance";
+  const transformActive = inspectorOpen && inspectorTab === "refine" && refineSubTab === "transform";
+  const meta = TAB_META[inspectorTab];
 
   return (
     <div className="studio-shell">
-      <RuntimeHeader
-        runtime={data.runtime}
-        workers={data.workers || []}
-        intermediateCache={data.intermediate_cache}
-        settings={data.settings}
-        googleAuthenticated={data.auth.google.authenticated}
+      <a href="#main-viewport" className="skip-link">
+        Skip to 3D viewport
+      </a>
+      <WorkspaceTopBar
+        activeTab={inspectorTab}
+        inspectorOpen={inspectorOpen}
         selectedJob={selectedJob}
         activeRunningJob={activeRunningJob}
         activeVariant={activeVariant}
-        exportPresets={data.export_presets}
-        simplificationBackends={data.simplification_backends}
-        defaultSimplificationBackend={data.default_simplification_backend}
-        defaultMeshoptTargetError={data.default_meshopt_target_error}
-        createOpen={createOpen}
-        lookDevOpen={lookDevOpen}
-        historyOpen={historyOpen}
-        diagnosticsOpen={diagnosticsOpen}
-        onToggleCreate={() => setCreateOpen((v) => !v)}
-        onToggleLookDev={() => openRightDrawer("lookdev")}
-        onToggleHistory={() => openRightDrawer("history")}
-        onToggleDiagnostics={() => setDiagnosticsOpen((v) => !v)}
+        runtime={data.runtime}
+        activeWorkersCount={activeWorkersCount}
+        onSelectTab={handleSelectTopTab}
+        onToggleInspector={() => setInspectorOpen((v) => !v)}
         onSelectVariant={setActiveVariant}
-        onOpenSetup={() => setSetupOpen(true)}
-        onRefresh={refresh}
-        onError={setToastError}
       />
 
       {toastError && (
-        <div className="top-toast-error" role="alert">
+        <div className="top-toast-error" role="alert" aria-live="polite">
           <span>{toastError}</span>
           <button
             type="button"
-            className="icon-btn-xs"
+            className="icon-btn-sm"
             onClick={() => setToastError(null)}
             aria-label="Dismiss error"
           >
-            <X size={13} />
+            <X size={14} />
           </button>
         </div>
       )}
 
-      <div className="viewport-stage-shell">
+      <div className="workspace-stage">
         <Viewport3D
           job={selectedJob}
           activeVariant={activeVariant}
           lookConfig={lookConfig}
           activePresetName={activePresetName}
           compareMode={compareMode}
-          lookDevOpen={lookDevOpen}
+          lookDevOpen={lookDevActive}
           transformConfig={transformConfig}
-          gizmoMode={transformOpen ? gizmoMode : "off"}
-          transformOpen={transformOpen}
-          previewMaskSurface={lookDevOpen ? previewMaskSurface : null}
-          pickSurfaceActive={lookDevOpen && pickSurfaceActive}
-          onToggleLookDev={() => openRightDrawer("lookdev")}
-          onToggleTransform={() => openRightDrawer("transform")}
+          gizmoMode={transformActive ? gizmoMode : "off"}
+          transformOpen={transformActive}
+          previewMaskSurface={lookDevActive ? previewMaskSurface : null}
+          pickSurfaceActive={lookDevActive && pickSurfaceActive}
+          onToggleLookDev={() => openRefineSubTab("appearance")}
+          onToggleTransform={() => openRefineSubTab("transform")}
           onCompareModeChange={setCompareMode}
           onChangeTransparencyMode={(mode) =>
             handleChangeLook(
@@ -609,113 +650,165 @@ export const App: React.FC = () => {
           onRegisterCaptureRender={(fn) => {
             captureRenderRef.current = fn;
           }}
-          onOpenCreate={() => setCreateOpen(true)}
-          onSelectVariant={setActiveVariant}
-          onRefresh={refresh}
-          onError={setToastError}
-        />
-
-        <CreateAndQueuePanel
-          open={createOpen}
-          onClose={() => setCreateOpen(false)}
-          jobs={data.jobs}
-          runtime={data.runtime}
-          collections={data.collections || []}
-          exportPresets={data.export_presets}
-          activeReviewJob={selectedJob}
-          model={genModel}
-          params={genParams}
-          randomSeed={genRandomSeed}
-          activeGenPresetId={activeGenPresetId}
-          customGenPresets={customGenPresets}
-          defaultGenPresetId={data.settings.default_generation_preset_id ?? null}
-          onChangeModel={setGenModel}
-          onChangeParams={setGenParams}
-          onChangeRandomSeed={setGenRandomSeed}
-          onSelectGenPreset={handleSelectGenPreset}
-          onPresetsChanged={reloadCustomGenPresets}
-          onSetDefaultGenPreset={handleSetDefaultGenPreset}
-          onSelectJob={(id) => {
-            setSelectedJobId(id);
-            setActiveVariant("master");
+          onOpenCreate={() => {
+            setInspectorTab("create");
+            setInspectorOpen(true);
           }}
-          onRefresh={refresh}
-          onError={setToastError}
-        />
-
-        <LookDevPanel
-          open={lookDevOpen}
-          onClose={() => setLookDevOpen(false)}
-          job={selectedJob}
-          activeVariant={activeVariant}
-          lookConfig={lookConfig}
-          activePresetId={activePresetId}
-          customPresets={customPresets}
-          compareMode={compareMode}
-          assetProfile={assetProfile}
-          lookDevDriver={lookDevDriver}
-          previewMaskSurface={previewMaskSurface}
-          pickSurfaceActive={pickSurfaceActive}
-          lastPickedSurface={lastPickedSurface}
-          canUndo={lookUndo.length > 0}
-          canRedo={lookRedo.length > 0}
-          onTogglePickSurface={setPickSurfaceActive}
-          onPreviewMaskSurface={setPreviewMaskSurface}
-          onCompareModeChange={setCompareMode}
-          onChangeLook={handleChangeLook}
-          onSelectPreset={handleSelectPreset}
-          onUndo={handleUndoLook}
-          onRedo={handleRedoLook}
-          onResetLook={handleResetLook}
-          onCustomPresetsChanged={reloadCustomPresets}
           onSelectVariant={setActiveVariant}
           onRefresh={refresh}
-          onCaptureRender={() => captureRenderRef.current?.()}
           onError={setToastError}
         />
 
-        <TransformPanel
-          open={transformOpen}
-          onClose={() => setTransformOpen(false)}
-          job={selectedJob}
-          transformConfig={transformConfig}
-          rawDimensions={rawDimensions}
-          gizmoMode={gizmoMode}
-          canUndo={transformUndo.length > 0}
-          canRedo={transformRedo.length > 0}
-          onChangeGizmoMode={setGizmoMode}
-          onCommitTransform={handleCommitTransform}
-          onUndo={handleUndoTransform}
-          onRedo={handleRedoTransform}
-          onReset={handleResetTransform}
-          onError={setToastError}
-        />
+        <RightInspector
+          open={inspectorOpen}
+          activeTab={inspectorTab}
+          width={inspectorWidth}
+          onChangeWidth={handleInspectorWidthChange}
+          onResetWidth={handleResetInspectorWidth}
+          onClose={() => setInspectorOpen(false)}
+          title={meta.title}
+          subtitle={meta.subtitle}
+        >
+          {inspectorTab === "create" && (
+            <CreateAndQueuePanel
+              open
+              embedded
+              onClose={() => setInspectorOpen(false)}
+              jobs={data.jobs}
+              runtime={data.runtime}
+              collections={data.collections || []}
+              exportPresets={data.export_presets}
+              activeReviewJob={selectedJob}
+              model={genModel}
+              params={genParams}
+              randomSeed={genRandomSeed}
+              activeGenPresetId={activeGenPresetId}
+              customGenPresets={customGenPresets}
+              defaultGenPresetId={data.settings.default_generation_preset_id ?? null}
+              onChangeModel={setGenModel}
+              onChangeParams={setGenParams}
+              onChangeRandomSeed={setGenRandomSeed}
+              onSelectGenPreset={handleSelectGenPreset}
+              onPresetsChanged={reloadCustomGenPresets}
+              onSetDefaultGenPreset={handleSetDefaultGenPreset}
+              onSelectJob={(id) => {
+                setSelectedJobId(id);
+                setActiveVariant("master");
+              }}
+              onRefresh={refresh}
+              onError={setToastError}
+            />
+          )}
 
-        <AssetLibraryDrawer
-          open={historyOpen}
-          onClose={() => setHistoryOpen(false)}
-          jobs={data.jobs}
-          collections={data.collections || []}
-          selectedJobId={selectedJob?.id ?? null}
-          onSelectJob={setSelectedJobId}
-          onSelectVariant={setActiveVariant}
-          onReuseJobSettings={handleReuseJobSettings}
-          onRefresh={refresh}
-          onError={setToastError}
-        />
+          {inspectorTab === "library" && (
+            <AssetLibraryDrawer
+              open
+              embedded
+              onClose={() => setInspectorOpen(false)}
+              jobs={data.jobs}
+              collections={data.collections || []}
+              selectedJobId={selectedJob?.id ?? null}
+              onSelectJob={(id) => {
+                setSelectedJobId(id);
+                setActiveVariant("master");
+              }}
+              onSelectVariant={setActiveVariant}
+              onReuseJobSettings={handleReuseJobSettings}
+              onRefresh={refresh}
+              onError={setToastError}
+            />
+          )}
 
-        <ProgressAndDiagnostics
-          open={diagnosticsOpen}
-          onClose={() => setDiagnosticsOpen(false)}
-          job={activeRunningJob || selectedJob}
-          jobs={data.jobs}
-          runtime={data.runtime}
-          workers={data.workers || []}
-          intermediateCache={data.intermediate_cache}
-          settings={data.settings}
-          onRetryJob={(j) => void handleRetryJob(j)}
-          onRefresh={refresh}
-        />
+          {inspectorTab === "refine" && (
+            <RefinePanel
+              subTab={refineSubTab}
+              onChangeSubTab={setRefineSubTab}
+              job={selectedJob}
+              activeVariant={activeVariant}
+              lookConfig={lookConfig}
+              activePresetId={activePresetId}
+              customPresets={customPresets}
+              compareMode={compareMode}
+              assetProfile={assetProfile}
+              lookDevDriver={lookDevDriver}
+              previewMaskSurface={previewMaskSurface}
+              pickSurfaceActive={pickSurfaceActive}
+              lastPickedSurface={lastPickedSurface}
+              canUndoLook={lookUndo.length > 0}
+              canRedoLook={lookRedo.length > 0}
+              onTogglePickSurface={setPickSurfaceActive}
+              onPreviewMaskSurface={setPreviewMaskSurface}
+              onCompareModeChange={setCompareMode}
+              onChangeLook={handleChangeLook}
+              onSelectPreset={handleSelectPreset}
+              onUndoLook={handleUndoLook}
+              onRedoLook={handleRedoLook}
+              onResetLook={handleResetLook}
+              onCustomPresetsChanged={reloadCustomPresets}
+              onCaptureRender={() => captureRenderRef.current?.()}
+              transformConfig={transformConfig}
+              rawDimensions={rawDimensions}
+              gizmoMode={gizmoMode}
+              canUndoTransform={transformUndo.length > 0}
+              canRedoTransform={transformRedo.length > 0}
+              onChangeGizmoMode={setGizmoMode}
+              onCommitTransform={handleCommitTransform}
+              onUndoTransform={handleUndoTransform}
+              onRedoTransform={handleRedoTransform}
+              onResetTransform={handleResetTransform}
+              onSelectVariant={setActiveVariant}
+              onOpenLibrary={() => setInspectorTab("library")}
+              onRefresh={refresh}
+              onError={setToastError}
+            />
+          )}
+
+          {inspectorTab === "export" && (
+            <ExportPanel
+              job={selectedJob}
+              activeVariant={activeVariant}
+              exportPresets={data.export_presets}
+              simplificationBackends={data.simplification_backends}
+              defaultBackend={data.default_simplification_backend}
+              defaultTargetError={data.default_meshopt_target_error}
+              onSelectVariant={setActiveVariant}
+              onOpenLibrary={() => setInspectorTab("library")}
+              onRefresh={refresh}
+              onError={setToastError}
+            />
+          )}
+
+          {inspectorTab === "compute" && (
+            <ComputePanel
+              runtime={data.runtime}
+              workers={workers}
+              settings={data.settings}
+              googleAuthenticated={data.auth.google.authenticated}
+              selectedJob={selectedJob}
+              activeRunningJob={activeRunningJob}
+              jobs={data.jobs}
+              intermediateCache={data.intermediate_cache}
+              onOpenSettings={() => setInspectorTab("settings")}
+              onRetryJob={(j) => void handleRetryJob(j)}
+              onRefresh={refresh}
+              onError={setToastError}
+            />
+          )}
+
+          {inspectorTab === "settings" && (
+            <SettingsPanel
+              google={data.auth.google}
+              hfConfigured={data.auth.hf_token_configured}
+              preparation={data.preparation}
+              settings={data.settings}
+              comfyVersion={`${data.comfyui.version_tag} (${data.comfyui.commit_sha.slice(0, 8)})`}
+              intermediateCache={data.intermediate_cache}
+              generationPresets={[...BUILTIN_GENERATION_PRESETS, ...customGenPresets]}
+              onRefresh={refresh}
+              onError={setToastError}
+            />
+          )}
+        </RightInspector>
       </div>
 
       <SetupWizardModal

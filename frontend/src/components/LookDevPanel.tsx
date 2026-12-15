@@ -50,6 +50,7 @@ type LookTab = "presets" | "lighting" | "materials" | "surfaces" | "post";
 
 interface Props {
   open: boolean;
+  embedded?: boolean;
   onClose: () => void;
   job: JobRecord | null;
   activeVariant: string;
@@ -119,6 +120,7 @@ const SliderField: React.FC<SliderFieldProps> = ({
 
 export const LookDevPanel: React.FC<Props> = ({
   open,
+  embedded = false,
   onClose,
   job,
   activeVariant,
@@ -626,35 +628,32 @@ export const LookDevPanel: React.FC<Props> = ({
   );
 
   return (
-    <aside className="side-drawer drawer-right lookdev-drawer" aria-label="Look Development Studio">
-      <div className="drawer-header">
-        <div className="drawer-title">
-          <Sparkles size={15} />
-          <span>Look Dev</span>
+    <div className={embedded ? "embedded-panel-body" : "side-drawer drawer-right lookdev-drawer"} aria-label="Appearance and Look Development">
+      <div className={embedded ? "embedded-subtoolbar" : "drawer-header"}>
+        <div className="seg-group" aria-label="LookDev Mode">
+          <button
+            type="button"
+            className={`seg-btn ${uiMode === "simple" ? "active" : ""}`}
+            onClick={() => handleSetUiMode("simple")}
+          >
+            Simple
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${uiMode === "advanced" ? "active" : ""}`}
+            onClick={() => handleSetUiMode("advanced")}
+          >
+            Advanced
+          </button>
         </div>
         <div className="drawer-header-actions">
-          <div className="seg-group" aria-label="LookDev Mode">
-            <button
-              type="button"
-              className={`seg-btn ${uiMode === "simple" ? "active" : ""}`}
-              onClick={() => handleSetUiMode("simple")}
-            >
-              Simple
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${uiMode === "advanced" ? "active" : ""}`}
-              onClick={() => handleSetUiMode("advanced")}
-            >
-              Advanced
-            </button>
-          </div>
           <button
             type="button"
             className="icon-btn"
             onClick={onUndo}
             disabled={!canUndo}
             title="Undo look edit"
+            aria-label="Undo look edit"
           >
             <Undo2 size={14} />
           </button>
@@ -664,6 +663,7 @@ export const LookDevPanel: React.FC<Props> = ({
             onClick={onRedo}
             disabled={!canRedo}
             title="Redo look edit"
+            aria-label="Redo look edit"
           >
             <Redo2 size={14} />
           </button>
@@ -672,6 +672,7 @@ export const LookDevPanel: React.FC<Props> = ({
             className={`icon-btn ${compareMode !== "off" ? "is-active" : ""}`}
             onClick={() => onCompareModeChange(compareMode === "split" ? "off" : "split")}
             title="Toggle Before / After Split Compare"
+            aria-label="Toggle split comparison"
           >
             <SplitSquareHorizontal size={14} />
           </button>
@@ -680,12 +681,15 @@ export const LookDevPanel: React.FC<Props> = ({
             className="icon-btn"
             onClick={onResetLook}
             title="Reset Look to Neutral Studio"
+            aria-label="Reset look"
           >
             <RotateCcw size={14} />
           </button>
-          <button type="button" className="icon-btn" onClick={onClose} title="Close">
-            <X size={15} />
-          </button>
+          {!embedded && (
+            <button type="button" className="icon-btn" onClick={onClose} title="Close" aria-label="Close Look Dev">
+              <X size={15} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -1588,6 +1592,6 @@ export const LookDevPanel: React.FC<Props> = ({
           </>
         )}
       </div>
-    </aside>
+    </div>
   );
 };

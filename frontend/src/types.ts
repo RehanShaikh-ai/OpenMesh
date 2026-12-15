@@ -515,3 +515,57 @@ export interface BootstrapPayload {
   default_simplification_backend?: SimplificationBackend;
   default_meshopt_target_error?: number;
 }
+
+export type InspectorTab = "create" | "library" | "refine" | "export" | "compute" | "settings";
+export type RefineSubTab = "appearance" | "transform" | "mesh";
+
+export type StorageCleanupAction =
+  | "temp_exports"
+  | "duplicate_hf_cache"
+  | "hf_logs"
+  | "deduplicate_intermediates"
+  | "expired_intermediates";
+
+export interface StorageCategory {
+  key: string;
+  label: string;
+  bytes: number;
+  count: number;
+  protected: boolean;
+  reclaimable?: boolean;
+  description: string;
+}
+
+export interface StorageBreakdown {
+  total_bytes: number;
+  reclaimable_bytes: number;
+  reclaimable_breakdown: {
+    temp_exports: number;
+    duplicate_hf_cache: number;
+    hf_logs: number;
+    duplicate_intermediates: number;
+  };
+  counts: {
+    master_assets: number;
+    derivative_exports: number;
+    temp_exports: number;
+    uploads: number;
+    birefnet_files: number;
+    mirrored_checkpoints: number;
+    intermediate_files: number;
+    hf_hub_files: number;
+    duplicate_hf_files: number;
+    duplicate_intermediate_files: number;
+    hf_log_files: number;
+    db_files: number;
+  };
+  categories: StorageCategory[];
+}
+
+export interface StorageCleanupResult {
+  actions: StorageCleanupAction[];
+  reclaimed_bytes: number;
+  reclaimed_by_action: Record<string, number>;
+  files_affected: Record<string, number>;
+  breakdown: StorageBreakdown;
+}

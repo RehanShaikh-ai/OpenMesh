@@ -47,6 +47,7 @@ import {
 
 interface Props {
   open: boolean;
+  embedded?: boolean;
   onClose: () => void;
   jobs: JobRecord[];
   runtime: RuntimeState;
@@ -74,6 +75,7 @@ const TOKEN_PRESETS = [49152, 65536, 98304, 131072, 196608, 262144];
 
 export const CreateAndQueuePanel: React.FC<Props> = ({
   open,
+  embedded = false,
   onClose,
   jobs,
   runtime,
@@ -452,13 +454,15 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   );
 
   return (
-    <aside className="side-drawer drawer-left" aria-label="Create and Queue">
-      <div className="drawer-header">
-        <span className="drawer-title">Create &amp; Queue</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Create drawer">
-          <X size={15} />
-        </button>
-      </div>
+    <div className={embedded ? "embedded-panel-body" : "side-drawer drawer-left"} aria-label="Create and Queue">
+      {!embedded && (
+        <div className="drawer-header">
+          <span className="drawer-title">Create &amp; Queue</span>
+          <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Create drawer">
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       <div className="drawer-scroll">
         {/* Reference Upload & Cutout Mode */}
@@ -720,15 +724,15 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               onClick={() => setModel("pixal3d")}
             >
               <strong>Pixal3D</strong>
-              <span>Single-View · MoGe</span>
+              <span>Single photo</span>
             </button>
             <button
               type="button"
               className={`model-opt ${model === "pixal3d_multiview" ? "selected" : ""}`}
               onClick={() => setModel("pixal3d_multiview")}
             >
-              <strong>Pixal3D MV</strong>
-              <span>1-4 Orbit Views</span>
+              <strong>Pixal3D Multi</strong>
+              <span>1–4 camera views</span>
             </button>
             <button
               type="button"
@@ -736,7 +740,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               onClick={() => setModel("trellis2")}
             >
               <strong>TRELLIS.2</strong>
-              <span>4B O-Voxel Flow</span>
+              <span>Organic detail</span>
             </button>
           </div>
 
@@ -1496,6 +1500,6 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
           )}
         </section>
       </div>
-    </aside>
+    </div>
   );
 };

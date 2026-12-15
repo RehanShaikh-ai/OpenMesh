@@ -25,7 +25,7 @@ export const NEUTRAL_LOOK_CONFIG: LookConfig = {
     hemiIntensity: 0.28,
     envIntensity: 0.85,
     envRotationDeg: 0,
-    backgroundColor: "#0d0e10",
+    backgroundColor: "#101112",
     showGrid: true,
   },
   contactShadow: {

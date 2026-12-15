@@ -30,6 +30,7 @@ import type { CollectionRecord, CompareReport, JobRecord, LibraryStorageSummary 
 
 interface Props {
   open: boolean;
+  embedded?: boolean;
   onClose: () => void;
   jobs: JobRecord[];
   collections: CollectionRecord[];
@@ -55,10 +56,31 @@ const ACTIVE_STATUSES = new Set([
 ]);
 
 function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "0 MB";
-  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
-  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1000))} KB`;
+  if (!bytes || bytes <= 0) return "0\u00A0MB";
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(2)}\u00A0GB`;
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)}\u00A0MB`;
+  return `${Math.max(1, Math.round(bytes / 1000))}\u00A0KB`;
+}
+
+function formatModelLabel(model: string): string {
+  if (model === "pixal3d") return "Pixal3D";
+  if (model === "pixal3d_multiview") return "Pixal3D Multi-View";
+  if (model === "trellis2") return "TRELLIS.2";
+  return model;
+}
+
+function formatPresetLabel(raw: string): string {
+  const map: Record<string, string> = {
+    maximum_quality: "Maximum Quality",
+    balanced_fast: "Balanced Fast",
+    hard_surface_cad: "Hard Surface",
+    organic_sculpt: "Organic Sculpt",
+    gpt_suggested: "Recommended",
+  };
+  if (map[raw]) return map[raw];
+  return raw
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function getJobDisplayName(j: JobRecord): string {
@@ -75,6 +97,7 @@ function getJobSizeBytes(j: JobRecord, storage: LibraryStorageSummary | null): n
 
 export const AssetLibraryDrawer: React.FC<Props> = ({
   open,
+  embedded = false,
   onClose,
   jobs,
   collections,
@@ -423,18 +446,20 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}?t=${j.updated_at}`}
             alt={displayName}
             className="lib-thumb checkerboard"
-            loading="lazy"
+            width={56}
+            height={56}
           />
           <button
             type="button"
             className={`lib-fav-btn ${j.is_favorite ? "active" : ""}`}
             title={j.is_favorite ? "Remove favorite" : "Favorite"}
+            aria-label={j.is_favorite ? `Remove ${displayName} from favorites` : `Add ${displayName} to favorites`}
             onClick={(e) => {
               e.stopPropagation();
               void handleToggleFavorite(j);
             }}
           >
-            <Star size={11} fill={j.is_favorite ? "currentColor" : "none"} />
+            <Star size={11} fill={j.is_favorite ? "currentColor" : "none"} aria-hidden="true" />
           </button>
         </div>
 
@@ -483,17 +508,20 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             </span>
           </div>
 
-          <div className="mono-xs muted-text">
-            {j.model.toUpperCase()} ·{" "}
+          <div className="mono-xs muted-text lib-meta-line">
+            <span>{formatModelLabel(j.model)}</span>
+            {" · "}
             {j.status === "COMPLETED" && j.quality_report
               ? `${(j.quality_report.final_glb_faces / 1000).toFixed(0)}k · ${resVal}${texSz ? ` · ${texSz}` : ""}`
-              : j.status}
-            {bytes > 0 ? ` · ${formatBytes(bytes)}` : ""}
+              : j.status.toLowerCase().replace(/_/g, " ")}
+            {bytes > 0 ? <span className="nowrap"> · {formatBytes(bytes)}</span> : ""}
           </div>
 
           <div className="lib-sub-row">
             <span className="muted-xs">
-              {presetName ? `${presetName}${rawParams._preset_modified ? "*" : ""} · ` : ""}
+              {presetName
+                ? `${formatPresetLabel(presetName)}${rawParams._preset_modified ? " (edited)" : ""} · `
+                : ""}
               {new Date(j.created_at * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}
             </span>
             {col && (
@@ -510,31 +538,34 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
               type="button"
               className="btn btn-ghost btn-xxs"
               title="Rename asset"
+              aria-label={`Rename ${displayName}`}
               onClick={() => {
                 setEditingId(j.id);
                 setNameDraft(displayName);
               }}
             >
-              <Edit3 size={11} />
+              <Edit3 size={12} aria-hidden="true" />
             </button>
 
             <button
               type="button"
               className="btn btn-ghost btn-xxs"
               title="Reuse generation settings"
+              aria-label={`Reuse settings from ${displayName}`}
               onClick={() => onReuseJobSettings(j)}
             >
-              <Copy size={11} />
+              <Copy size={12} aria-hidden="true" />
             </button>
 
             <button
               type="button"
               className="btn btn-ghost btn-xxs"
               title="Retry as new version"
+              aria-label={`Retry ${displayName} as new version`}
               disabled={busy}
               onClick={() => void handleRetry(j)}
             >
-              <RotateCcw size={11} />
+              <RotateCcw size={12} aria-hidden="true" />
             </button>
 
             {j.status === "COMPLETED" && (
@@ -543,18 +574,20 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                   type="button"
                   className="btn btn-ghost btn-xxs"
                   title="Compare metrics with previous version or derivative"
+                  aria-label={`Compare mesh metrics for ${displayName}`}
                   disabled={busy}
                   onClick={() => void handleCompare(j, siblingForCompare)}
                 >
-                  <GitCompare size={11} />
+                  <GitCompare size={12} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-xxs"
                   title="Download Master GLB"
+                  aria-label={`Download Master GLB for ${displayName}`}
                   onClick={() => handleExportDownload(j)}
                 >
-                  <Download size={11} />
+                  <Download size={12} aria-hidden="true" />
                 </button>
               </>
             )}
@@ -564,9 +597,10 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                 type="button"
                 className="btn btn-ghost btn-xxs text-err"
                 title="View error details"
+                aria-label={`View error details for ${displayName}`}
                 onClick={() => setErrorModalJob(j)}
               >
-                <AlertTriangle size={11} />
+                <AlertTriangle size={12} aria-hidden="true" />
               </button>
             )}
 
@@ -575,7 +609,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                 className="lib-col-select"
                 value={j.collection_id || ""}
                 title="Assign collection"
-                aria-label="Assign collection"
+                aria-label={`Assign collection for ${displayName}`}
                 onChange={(e) => void handleAssignCollection(j, e.target.value)}
               >
                 <option value="">No col.</option>
@@ -591,18 +625,24 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
               type="button"
               className="btn btn-ghost btn-xxs"
               title={j.is_archived ? "Unarchive" : "Archive"}
+              aria-label={j.is_archived ? `Unarchive ${displayName}` : `Archive ${displayName}`}
               onClick={() => void handleToggleArchive(j)}
             >
-              {j.is_archived ? <ArchiveRestore size={11} /> : <Archive size={11} />}
+              {j.is_archived ? (
+                <ArchiveRestore size={12} aria-hidden="true" />
+              ) : (
+                <Archive size={12} aria-hidden="true" />
+              )}
             </button>
 
             <button
               type="button"
               className={`btn btn-ghost btn-xxs ${isActiveJob ? "muted-text" : "text-err"}`}
               title={isActiveJob ? "Active/queued jobs are protected" : "Delete asset"}
+              aria-label={isActiveJob ? `Protected active job ${displayName}` : `Delete ${displayName}`}
               onClick={() => requestDeleteJob(j)}
             >
-              <Trash2 size={11} />
+              <Trash2 size={12} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -611,14 +651,17 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
   };
 
   return (
-    <aside className="side-drawer drawer-right drawer-library" aria-label="Asset Library">
-      <div className="drawer-header">
-        <span className="drawer-title">Asset Library ({filteredJobs.length})</span>
+    <div className={embedded ? "embedded-panel-body" : "side-drawer drawer-right drawer-library"} aria-label="Asset Library">
+      <div className={embedded ? "embedded-subtoolbar" : "drawer-header"}>
+        <span className={embedded ? "muted-xs" : "drawer-title"}>
+          {filteredJobs.length} {filteredJobs.length === 1 ? "asset" : "assets"}
+        </span>
         <div className="inline-actions">
           <button
             type="button"
             className={`icon-btn-xs ${groupVersions ? "text-accent" : ""}`}
             title="Group asset versions"
+            aria-label="Group asset versions"
             onClick={() => setGroupVersions((v) => !v)}
           >
             <Layers size={14} />
@@ -627,6 +670,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             type="button"
             className={`icon-btn-xs ${viewMode === "list" ? "text-accent" : ""}`}
             title="List view"
+            aria-label="List view"
             onClick={() => setViewMode("list")}
           >
             <List size={14} />
@@ -635,13 +679,16 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             type="button"
             className={`icon-btn-xs ${viewMode === "grid" ? "text-accent" : ""}`}
             title="Grid view"
+            aria-label="Grid view"
             onClick={() => setViewMode("grid")}
           >
             <LayoutGrid size={14} />
           </button>
-          <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Library drawer">
-            <X size={15} />
-          </button>
+          {!embedded && (
+            <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Library drawer">
+              <X size={15} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -1038,6 +1085,6 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
           </div>
         </div>
       )}
-    </aside>
+    </div>
   );
 };

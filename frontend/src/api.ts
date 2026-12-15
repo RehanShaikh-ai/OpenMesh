@@ -20,6 +20,9 @@ import type {
   PivotMode,
   PreparationState,
   RuntimeState,
+  StorageBreakdown,
+  StorageCleanupAction,
+  StorageCleanupResult,
   StudioSettings,
   TransformConfig,
   TurnaroundLayout,
@@ -522,5 +525,13 @@ export const studioApi = {
   deleteCollection: (collectionId: string) =>
     apiJson<{ ok: boolean; id: string }>(`/api/collections/${collectionId}`, {
       method: "DELETE",
+    }),
+
+  getStorageBreakdown: () => apiJson<StorageBreakdown>("/api/storage/breakdown"),
+
+  cleanupStorage: (actions: StorageCleanupAction[]) =>
+    apiJson<StorageCleanupResult>("/api/storage/cleanup", {
+      method: "POST",
+      body: JSON.stringify({ actions }),
     }),
 };
