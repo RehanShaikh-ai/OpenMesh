@@ -1,5 +1,6 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { ArrowLeft, X } from "lucide-react";
+import { useEscapeKey } from "../../hooks/useEscapeKey";
 
 interface Props {
   open: boolean;
@@ -18,16 +19,7 @@ export const WorkspaceOverlay: React.FC<Props> = ({
   onClose,
   children,
 }) => {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useEscapeKey(open, onClose, true);
 
   if (!open) return null;
 
