@@ -39,11 +39,15 @@ export const LeftWorkbench: React.FC<Props> = ({
     const onUp = () => setDragging(false);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onUp);
     document.body.style.userSelect = "none";
     document.body.style.cursor = "col-resize";
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };

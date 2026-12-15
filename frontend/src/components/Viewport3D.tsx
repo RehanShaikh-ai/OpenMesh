@@ -20,6 +20,8 @@ import {
   Info,
   Layers,
   Loader2,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCcw,
   RotateCw,
   SlidersHorizontal,
@@ -76,6 +78,8 @@ interface Props {
   transformOpen: boolean;
   previewMaskSurface?: SurfaceKey | null;
   pickSurfaceActive?: boolean;
+  refineOpen?: boolean;
+  onToggleRefine?: () => void;
   onToggleLookDev: () => void;
   onToggleTransform: () => void;
   onOpenMeshCleanup?: () => void;
@@ -185,6 +189,8 @@ export const Viewport3D: React.FC<Props> = ({
   gizmoMode,
   previewMaskSurface = null,
   pickSurfaceActive = false,
+  refineOpen = false,
+  onToggleRefine,
   onToggleTransform,
   onOpenMeshCleanup,
   onCompareModeChange,
@@ -1522,6 +1528,24 @@ export const Viewport3D: React.FC<Props> = ({
           className={`canvas-container ${pickSurfaceActive ? "cursor-crosshair" : ""}`}
           ref={mountRef}
         >
+          {onToggleRefine && (
+            <button
+              type="button"
+              className={`viewport-refine-toggle ${refineOpen ? "is-active" : ""}`}
+              onClick={onToggleRefine}
+              aria-expanded={Boolean(refineOpen)}
+              aria-controls="right-refine-panel"
+              title={`${refineOpen ? "Collapse" : "Open"} Refine inspector (2)`}
+            >
+              {refineOpen ? (
+                <PanelRightClose size={14} aria-hidden="true" />
+              ) : (
+                <PanelRightOpen size={14} aria-hidden="true" />
+              )}
+              <span>Refine</span>
+            </button>
+          )}
+
           {pickSurfaceActive && (
             <div className="compare-pill-left">
               Click any surface on the 3D model to sample & localize mask

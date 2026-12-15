@@ -630,6 +630,17 @@ export const App: React.FC = () => {
     setLeftCreateOpen(true);
   }, []);
 
+  const toggleRightRefine = useCallback(() => {
+    const narrow = typeof window !== "undefined" && window.innerWidth <= 960;
+    setActiveWorkspace("stage");
+    setExportOpen(false);
+    setRightRefineOpen((prev) => {
+      const next = !prev;
+      if (narrow && next) setLeftCreateOpen(false);
+      return next;
+    });
+  }, []);
+
   const handleSelectNav = useCallback((nav: TopNavId) => {
     const narrow = typeof window !== "undefined" && window.innerWidth <= 960;
     if (nav === "create") {
@@ -640,14 +651,6 @@ export const App: React.FC = () => {
         if (narrow && next) setRightRefineOpen(false);
         return next;
       });
-    } else if (nav === "refine") {
-      setActiveWorkspace("stage");
-      setExportOpen(false);
-      setRightRefineOpen((prev) => {
-        const next = !prev;
-        if (narrow && next) setLeftCreateOpen(false);
-        return next;
-      });
     } else if (nav === "export") {
       setExportOpen((v) => !v);
     } else {
@@ -655,6 +658,22 @@ export const App: React.FC = () => {
       setActiveWorkspace((prev) => (prev === nav ? "stage" : nav));
     }
   }, []);
+
+  // Keep desktop left/right panel widths balanced so the 3D viewport never collapses
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth <= 960) return;
+      const minStage = 280;
+      const maxCombined = Math.max(620, window.innerWidth - minStage);
+      if (leftCreateOpen && rightRefineOpen && leftWidth + rightWidth > maxCombined) {
+        const ratio = maxCombined / (leftWidth + rightWidth);
+        setLeftWidth(Math.max(300, Math.floor(leftWidth * ratio)));
+        setRightWidth(Math.max(320, Math.floor(rightWidth * ratio)));
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [leftCreateOpen, rightRefineOpen, leftWidth, rightWidth]);
 
   const openRefineSubTab = useCallback(
     (sub: RefineSubTab) => {
@@ -722,7 +741,7 @@ export const App: React.FC = () => {
           break;
         case "2":
           e.preventDefault();
-          handleSelectNav("refine");
+          toggleRightRefine();
           break;
         case "3":
           e.preventDefault();
@@ -778,6 +797,7 @@ export const App: React.FC = () => {
     pickSurfaceActive,
     refineSubTab,
     rightRefineOpen,
+    toggleRightRefine,
   ]);
 
   if (!data) {
@@ -817,17 +837,14 @@ export const App: React.FC = () => {
 
       <WorkspaceTopBar
         leftCreateOpen={leftCreateOpen}
-        rightRefineOpen={rightRefineOpen}
         activeWorkspace={activeWorkspace}
         exportOpen={exportOpen}
-        consoleOpen={consoleOpen}
         selectedJob={selectedJob}
         activeRunningJob={activeRunningJob}
         activeVariant={activeVariant}
         runtime={data.runtime}
         activeWorkersCount={activeWorkersCount}
         onSelectNav={handleSelectNav}
-        onToggleConsole={() => setConsoleOpen((v) => !v)}
         onSelectVariant={setActiveVariant}
       />
 
@@ -893,6 +910,8 @@ export const App: React.FC = () => {
             onToggleLookDev={() => openRefineSubTab("appearance")}
             onToggleTransform={() => openRefineSubTab("transform")}
             onOpenMeshCleanup={() => openRefineSubTab("mesh")}
+            refineOpen={rightRefineOpen && activeWorkspace === "stage"}
+            onToggleRefine={toggleRightRefine}
             onCompareModeChange={setCompareMode}
             onChangeTransparencyMode={(mode) =>
               handleChangeLook(

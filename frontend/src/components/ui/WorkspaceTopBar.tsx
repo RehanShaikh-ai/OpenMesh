@@ -1,29 +1,25 @@
 import React, { useEffect, useRef, useState } from "react";
-import { HelpCircle, Terminal } from "lucide-react";
+import { HelpCircle } from "lucide-react";
 import type { JobRecord, RuntimeState } from "../../types";
 import { formatAssetTitle } from "../../utils/assetTitle";
 
-export type TopNavId = "create" | "refine" | "library" | "export" | "compute" | "settings";
+export type TopNavId = "create" | "library" | "export" | "compute" | "settings";
 
 interface Props {
   leftCreateOpen: boolean;
-  rightRefineOpen: boolean;
   activeWorkspace: "stage" | "library" | "compute" | "settings";
   exportOpen: boolean;
-  consoleOpen: boolean;
   selectedJob: JobRecord | null;
   activeRunningJob: JobRecord | null;
   activeVariant: string;
   runtime: RuntimeState;
   activeWorkersCount: number;
   onSelectNav: (nav: TopNavId) => void;
-  onToggleConsole: () => void;
   onSelectVariant: (variant: string) => void;
 }
 
 const NAV_ITEMS: Array<{ id: TopNavId; label: string; shortcut: string }> = [
   { id: "create", label: "Create", shortcut: "1" },
-  { id: "refine", label: "Refine", shortcut: "2" },
   { id: "library", label: "Library", shortcut: "3" },
   { id: "export", label: "Export", shortcut: "4" },
   { id: "compute", label: "Compute", shortcut: "5" },
@@ -32,17 +28,14 @@ const NAV_ITEMS: Array<{ id: TopNavId; label: string; shortcut: string }> = [
 
 export const WorkspaceTopBar: React.FC<Props> = ({
   leftCreateOpen,
-  rightRefineOpen,
   activeWorkspace,
   exportOpen,
-  consoleOpen,
   selectedJob,
   activeRunningJob,
   activeVariant,
   runtime,
   activeWorkersCount,
   onSelectNav,
-  onToggleConsole,
   onSelectVariant,
 }) => {
   const [helpOpen, setHelpOpen] = useState(false);
@@ -118,7 +111,6 @@ export const WorkspaceTopBar: React.FC<Props> = ({
     if (exportOpen) return id === "export";
     if (activeWorkspace !== "stage") return activeWorkspace === id;
     if (id === "create") return leftCreateOpen;
-    if (id === "refine") return rightRefineOpen;
     return false;
   };
 
@@ -199,18 +191,6 @@ export const WorkspaceTopBar: React.FC<Props> = ({
         >
           <span className={`topbar-dot ${statusTone}`} aria-hidden="true" />
           <span className="topbar-compute-label">{gpuSummary}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`topbar-action-btn ${consoleOpen ? "is-active" : ""}`}
-          onClick={onToggleConsole}
-          aria-expanded={consoleOpen}
-          aria-controls="diagnostics-console"
-          title="Toggle Diagnostics Console (`)"
-        >
-          <Terminal size={15} aria-hidden="true" />
-          <span className="desktop-only-label">Console</span>
         </button>
 
         <div className="help-anchor" ref={helpRef}>
