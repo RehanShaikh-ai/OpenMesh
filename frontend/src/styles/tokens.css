@@ -4,6 +4,8 @@
   --color-primary-light: #adcfc6;
   --color-primary-dark: #2c4c44;
   --color-accent: #f2bb8d;
+  --color-accent-dark: #3d2e21;
+  --color-accent-text: #f2bb8d;
 
   --surface-viewport: #101112;
   --surface-panel: #18191b;
@@ -32,7 +34,7 @@
   --color-primary-tint: rgba(115, 199, 178, 0.14);
   --color-primary-border: rgba(115, 199, 178, 0.42);
   --color-accent-tint: rgba(242, 187, 141, 0.14);
-  --color-accent-border: rgba(242, 187, 141, 0.38);
+  --color-accent-border: rgba(242, 187, 141, 0.42);
 
   /* Typography — Swiss Architectural + Telemetry Mono */
   --font-heading: "Sofia Sans SemiCondensed", "Sofia Sans", -apple-system, BlinkMacSystemFont, sans-serif;

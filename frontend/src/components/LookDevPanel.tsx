@@ -1239,7 +1239,7 @@ export const LookDevPanel: React.FC<Props> = ({
                 <div className="section-heading">Localized Surface Masks</div>
                 <button
                   type="button"
-                  className={`btn btn-xs ${pickSurfaceActive ? "btn-primary" : "btn-secondary"}`}
+                  className={`btn btn-xs ${pickSurfaceActive ? "btn-accent-active" : "btn-secondary"}`}
                   disabled={!canModifyGlb}
                   onClick={() => onTogglePickSurface(!pickSurfaceActive)}
                   title="Click any point on the 3D mesh to sample its material & color seed"
@@ -1256,7 +1256,7 @@ export const LookDevPanel: React.FC<Props> = ({
                 <div className="ref-analysis-card">
                   <div className="kv-row">
                     <span className="kv-label">Picked Surface</span>
-                    <span className="mono-xs">
+                    <span className="mono-xs text-accent-secondary">
                       {SURFACE_LABELS[lastPickedSurface.suggestedSurface]} · R={lastPickedSurface.roughness.toFixed(2)} M={lastPickedSurface.metalness.toFixed(2)}
                     </span>
                   </div>
@@ -1270,7 +1270,7 @@ export const LookDevPanel: React.FC<Props> = ({
                     <button
                       key={skey}
                       type="button"
-                      className={`seg-btn ${activeSurfaceKey === skey ? "active" : ""}`}
+                      className={`seg-btn ${activeSurfaceKey === skey ? "is-accent-active" : ""}`}
                       onClick={() => {
                         setActiveSurfaceKey(skey);
                         if (previewMaskSurface !== null) onPreviewMaskSurface(skey);

@@ -817,7 +817,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                   </select>
                   <button
                     type="button"
-                    className={`icon-btn-xs ${activePreset && defaultGenPresetId === activePreset.id ? "text-warn" : ""}`}
+                    className={`icon-btn-xs ${activePreset && defaultGenPresetId === activePreset.id ? "is-fav-active" : ""}`}
                     disabled={!activePreset || presetBusy}
                     title={
                       activePreset && defaultGenPresetId === activePreset.id

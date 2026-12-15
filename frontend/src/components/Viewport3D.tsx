@@ -1784,7 +1784,7 @@ export const Viewport3D: React.FC<Props> = ({
                   )}
                   <div className="kv-row">
                     <span className="kv-label">Mesh</span>
-                    <span className="mono-xs">
+                    <span className="mono-xs telemetry-highlight">
                       {qr.final_glb_faces.toLocaleString()} faces · {qr.final_glb_vertices.toLocaleString()} verts
                     </span>
                   </div>
@@ -1928,7 +1928,7 @@ export const Viewport3D: React.FC<Props> = ({
               <button
                 type="button"
                 aria-pressed={compareMode !== "off"}
-                className={`vp-btn ${compareMode !== "off" ? "active" : ""}`}
+                className={`vp-btn ${compareMode !== "off" ? "is-accent-active" : ""}`}
                 onClick={cycleCompareMode}
                 disabled={!glbUrl}
                 title="Compare Before / After (Off → Split → Neutral)"
@@ -1985,7 +1985,7 @@ export const Viewport3D: React.FC<Props> = ({
                     type="button"
                     aria-haspopup="dialog"
                     aria-expanded={openMenu === "inspector"}
-                    className={`vp-btn vp-btn-keep-label ${openMenu === "inspector" ? "active" : ""}`}
+                    className={`vp-btn vp-btn-keep-label ${openMenu === "inspector" ? "is-accent-active" : ""}`}
                     onClick={() => setOpenMenu((m) => (m === "inspector" ? null : "inspector"))}
                     title="Verified asset telemetry"
                   >

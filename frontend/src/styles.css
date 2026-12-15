@@ -720,6 +720,11 @@ kbd {
   color: var(--color-primary);
 }
 
+.text-accent-secondary,
+.telemetry-highlight {
+  color: var(--color-accent-text);
+}
+
 .row-between {
   display: flex;
   align-items: center;
@@ -911,9 +916,13 @@ kbd {
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
   background: var(--surface-panel);
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-xs);
   z-index: 10;
+}
+
+.variant-hud-pill strong {
+  color: var(--color-accent-text);
 }
 
 .compare-pill-left,
@@ -922,11 +931,11 @@ kbd {
   top: var(--space-3);
   padding: 4px 10px;
   background: var(--surface-panel);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--color-accent-text);
   pointer-events: none;
   z-index: 10;
 }
@@ -945,7 +954,7 @@ kbd {
   top: 0;
   bottom: 0;
   width: 2px;
-  background: var(--color-primary);
+  background: var(--color-accent);
   cursor: ew-resize;
   z-index: 11;
 }
@@ -960,9 +969,9 @@ kbd {
   display: grid;
   place-items: center;
   background: var(--surface-panel);
-  border: 1px solid var(--color-primary);
+  border: 1px solid var(--color-accent);
   border-radius: var(--radius-sm);
-  color: var(--color-primary);
+  color: var(--color-accent);
 }
 
 /* Viewport Inspection Dock */
@@ -1031,6 +1040,11 @@ kbd {
 .vp-btn.active {
   background: var(--color-primary-dark);
   color: var(--color-primary-light);
+}
+
+.vp-btn.is-accent-active {
+  background: var(--color-accent-dark);
+  color: var(--color-accent-text);
 }
 
 .vp-btn:disabled {
@@ -1491,6 +1505,13 @@ kbd {
   border-color: var(--rule-strong);
 }
 
+.btn-accent-active {
+  background: var(--color-accent-dark);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: 600;
+}
+
 .btn-ghost {
   background: transparent;
   border-color: transparent;
@@ -1561,6 +1582,12 @@ kbd {
   background: var(--color-primary-dark);
   color: var(--color-primary-light);
   border-color: var(--color-primary-border);
+}
+
+.icon-btn-xs.is-fav-active {
+  color: var(--color-accent-text);
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-tint);
 }
 
 .om-icon-btn:disabled,
@@ -1976,6 +2003,12 @@ kbd {
   color: var(--text-primary);
 }
 
+.seg-btn.is-accent-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-dark);
+  color: var(--color-accent-text);
+}
+
 /* ==========================================================================
    Full-Stage Workspace Overlay (Library Gallery, Compute, Settings)
    ========================================================================== */
@@ -2201,7 +2234,8 @@ kbd {
 }
 
 .lib-fav-btn.active {
-  color: var(--color-accent);
+  background: var(--color-accent-tint);
+  color: var(--color-accent-text);
   border-color: var(--color-accent-border);
 }
 

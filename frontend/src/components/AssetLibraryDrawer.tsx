@@ -799,7 +799,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                 type="button"
                 role="tab"
                 aria-selected={filter === k}
-                className={`seg-btn ${filter === k ? "active" : ""}`}
+                className={`seg-btn ${filter === k ? (k === "favorites" ? "is-accent-active" : "active") : ""}`}
                 onClick={() => setFilter(k)}
               >
                 {lbl}
