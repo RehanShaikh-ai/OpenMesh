@@ -181,6 +181,23 @@ def test_worker_bundle_and_comfy_v048_node_schemas(tmp_path: Path) -> None:
             "hard_surface",
         ))
 
+        for stage_name in ("stage1_structure", "stage2_shape_512", "stage3_shape_hr", "stage4_intermediates"):
+            workflows_to_validate.append((
+                f"resume:{stage_name}",
+                build_comfy_workflow(
+                    model_id="pixal3d",
+                    input_image_name="sample.png",
+                    output_prefix="3d/resumed",
+                    telemetry_path="/tmp/telemetry.json",
+                    params={"geometry_profile": "hard_surface"},
+                    object_info=fake_object_info,
+                    checkpoint_dir="/tmp/om_cache",
+                    checkpoint_compression="zstd",
+                    resume_from_stage=stage_name,
+                ),
+                "hard_surface",
+            ))
+
         for label, wf, prof in workflows_to_validate:
             for node_id, node_def in wf.items():
                 ctype = node_def["class_type"]
@@ -273,3 +290,30 @@ def test_worker_bundle_and_comfy_v048_node_schemas(tmp_path: Path) -> None:
     rep_blend = validate_glb_file(blend_path, require_textures=True)
     assert rep_blend.alpha_mode == "BLEND"
     assert rep_blend.has_alpha_texture is True
+
+    # Verify OpenMeshSaveStageCheckpoint + OpenMeshLoadStageCheckpoint zstd roundtrip
+    from comfy_api.latest import Types
+
+    ckpt_dir = tmp_path / "stage_ckpts"
+    vox = Types.VOXEL(torch.ones((1, 4, 4, 4), dtype=torch.float32), resolution=32)
+    lat = {"samples": torch.randn((1, 32, 8, 1)), "coords": torch.zeros((8, 4), dtype=torch.int32)}
+    om_mod.OpenMeshSaveStageCheckpoint.execute(
+        stage_name="stage1_structure",
+        checkpoint_dir=str(ckpt_dir),
+        compression="zstd",
+        voxel=vox,
+        telemetry_path=str(tmp_path / "tel1.json"),
+    )
+    om_mod.OpenMeshSaveStageCheckpoint.execute(
+        stage_name="stage3_shape_hr",
+        checkpoint_dir=str(ckpt_dir),
+        compression="zstd",
+        latent=lat,
+        telemetry_path=str(tmp_path / "tel3.json"),
+    )
+    assert (ckpt_dir / "stage1_structure.meta.json").exists()
+    assert (ckpt_dir / "stage3_shape_hr.meta.json").exists()
+    loaded_v_out = om_mod.OpenMeshLoadStageCheckpoint.execute("stage1_structure", str(ckpt_dir))
+    assert torch.allclose(loaded_v_out.args[0].data, vox.data)
+    loaded_l_out = om_mod.OpenMeshLoadStageCheckpoint.execute("stage3_shape_hr", str(ckpt_dir))
+    assert torch.allclose(loaded_l_out.args[1]["samples"], lat["samples"])
