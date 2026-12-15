@@ -6,6 +6,7 @@ colors:
   jade-light: "#adcfc6"
   jade-deep: "#2c4c44"
   amber-accent: "#f2bb8d"
+  amber-dark: "#3d2e21"
   graphite-viewport: "#101112"
   graphite-panel: "#18191b"
   graphite-elevated: "#232527"
@@ -79,12 +80,15 @@ components:
 ## Architecture & Zones
 
 - **Swiss + Creative Hybrid**: Graphite & Jade (`#101112`–`#2a2d30`, `#73c7b2`, `#f2bb8d`, `#e57a74`), `1px` rules (`#383b3e`), crisp `2px`–`6px` radii, and mounted `Viewport3D` preserving camera & active jobs beneath overlays.
-- **Workspace Bar (`WorkspaceTopBar`, `48px` / `83px` mobile `<= 720px`)**: `Sofia Sans SemiCondensed` tabs (`Create`, `Refine`, `Library`, `Export`, `Compute`, `Settings`), humanized breadcrumb, GPU chip, `Console` toggle, `?` shortcuts dialog, `scaleX` progress bar.
-- **Left (`LeftWorkbench`, `352px`) & Right (`RightInspector`, `384px`)**: Drag-resizable, collapsible workbenches for `Create` (cutout, profile, queue) and `Refine` (`Appearance`, `Orientation`, `Mesh Cleanup`).
+- **Brand Identity (`Vertex Lattice`)**: Folded two-plane spatial mesh mark in `#101112`, `#2c4c44`, `#73c7b2`, `#adcfc6`, and `#e8e9e6` packaged as editable SVGs (`frontend/public/icons/openmesh-mark.svg`, `openmesh-icon.svg`), `/favicon.svg`, `/favicon.ico`, `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, and `/site.webmanifest`.
+- **Workspace Bar (`WorkspaceTopBar`, `48px` / `83px` mobile `<= 720px`)**: `Sofia Sans SemiCondensed` tabs (`Create`, `Library`, `Export`, `Compute`, `Settings`), Vertex Lattice brand mark, humanized breadcrumb, GPU chip, `?` shortcuts dialog, and `scaleX` progress bar.
+- **Left (`LeftWorkbench`, `352px`) & Right (`RightInspector`, `384px`)**: Independently collapsible, drag-resizable workbenches (`pointercancel`/`blur` hardened, desktop stage width clamped `>= 280px`) for `Create` (cutout, profile, queue) and `Refine` (`Appearance`, `Orientation`, `Mesh Cleanup`), with `Refine` toggled from a compact labeled `.viewport-refine-toggle` at the upper-right viewport edge (or shortcut `2`).
 - **Overlays & Export**: `Library` 4-column visual gallery with `⋯` card menu; `Compute` & `Settings` 2-column `.workspace-grid-2` overlays; `ExportDialog` (`680px` modal).
-- **Bottom Console (`DiagnosticsConsole`, `30px` -> `240px`)**: Full-width collapsible, resizable console with `All`/`Worker 1..3` tabs, subsystem filters, search, `Auto-scroll`, `Copy`, and error recovery.
+- **Bottom Console (`DiagnosticsConsole`, `30px` -> `240px`)**: Full-width collapsible, resizable console toggled from the bottom-left rail (or shortcut `` ` ``) with `All`/`Worker 1..3` tabs, subsystem filters, search, `Auto-scroll`, `Copy`, and error recovery.
 
-## Typography & Controls
+## Color Semantics, Motion & Controls
 
+- **Jade (`#73c7b2`) vs. Amber (`#f2bb8d`)**: Jade is reserved for primary actions, active navigation, and primary creation/export flows. Amber (`#f2bb8d` / `#3d2e21` `--color-accent-dark`) provides restrained secondary-accent feedback for **comparison** (`.compare-split-handle`, `.compare-split-knob`, `.compare-pill-*`, active Compare button), **favorites** (`.lib-fav-btn.active`, Favorites filter pill, default-preset star `.is-fav-active`), **surface selection** (active `Pick 3D Surface` button, `Picked Surface` readout, active surface mask pill), and **selected telemetry** (`.variant-hud-pill`, active telemetry button, mesh telemetry highlight).
+- **Purposeful Motion**: Fast GPU-composited entrance reveals (`140ms`–`200ms`, `--ease-decel`) on popovers, dialogs, overlays, and notices; `prefers-reduced-motion: reduce` disables spatial translations while preserving fast opacity/color state feedback.
 - **Local Fonts (`frontend/public/fonts/fonts.css`)**: `Sofia Sans SemiCondensed` headings/nav, `Sofia Sans` UI copy (`13px`–`14px`), `Sometype Mono` (`tabular-nums`, `12px`) for dimensions, transforms, `ScrubField` values, byte metrics, and logs.
 - **Tactile Instruments**: Drag-scrubbable `ScrubField` wells, `role="switch"` `StudioToggle` switches, 3D-lit sphere light-rig swatches, interactive `compare-split-handle`, `NotificationStack` alerts, and `DisclosureSection` progressive disclosure.
