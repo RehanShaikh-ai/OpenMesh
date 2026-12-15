@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Box, Loader2, Sparkles } from "lucide-react";
+import { Box, Layers, Loader2 } from "lucide-react";
 import { studioApi } from "../api";
 import type { RenderMatchDriver } from "../lookdev/referenceMatch";
 import type {
@@ -22,6 +22,7 @@ import { TransformPanel } from "./TransformPanel";
 import { DisclosureSection } from "./ui/DisclosureSection";
 import { EmptyState } from "./ui/EmptyState";
 import { SegmentedControl } from "./ui/SegmentedControl";
+import { StudioToggle } from "./ui/StudioToggle";
 
 interface Props {
   subTab: RefineSubTab;
@@ -233,10 +234,9 @@ export const RefinePanel: React.FC<Props> = ({
       {subTab === "mesh" && (
         <div className="inspector-stack">
           <section className="inspector-section">
-            <div className="section-heading">Hard-Surface Cleanup (Local CPU)</div>
+            <div className="section-heading">Hard-Surface Cleanup</div>
             <p className="field-hint">
-              Flattens planar panels, smooths cylindrical curves, and straightens sharp edges on
-              architecture, props, or mechanical parts without using GPU credits.
+              Runs locally on CPU to flatten planes and align sharp edges without GPU cost.
             </p>
 
             <button
@@ -247,48 +247,44 @@ export const RefinePanel: React.FC<Props> = ({
             >
               {refiningHardSurface ? (
                 <>
-                  <Loader2 size={14} className="spin" /> Refining Geometry…
+                  <Loader2 size={14} className="spin" aria-hidden="true" />
+                  <span>Refining Geometry…</span>
                 </>
               ) : (
                 <>
-                  <Sparkles size={14} /> Run Hard-Surface Cleanup
+                  <Layers size={14} aria-hidden="true" />
+                  <span>Run Hard-Surface Cleanup</span>
                 </>
               )}
             </button>
 
             {hardDeriv && (
               <div className="compare-bar-row">
-                <span className="muted-xs">Compare variant</span>
-                <div className="seg-group">
-                  <button
-                    type="button"
-                    className={`seg-btn ${activeVariant === "master" ? "active" : ""}`}
-                    onClick={() => onSelectVariant("master")}
-                  >
-                    Original
-                  </button>
-                  <button
-                    type="button"
-                    className={`seg-btn ${activeVariant === "refined_hard_surface" ? "active" : ""}`}
-                    onClick={() => onSelectVariant("refined_hard_surface")}
-                  >
-                    Cleaned
-                  </button>
-                </div>
+                <span className="muted-xs">Compare</span>
+                <SegmentedControl<"master" | "refined_hard_surface">
+                  compact
+                  ariaLabel="Compare hard-surface variant"
+                  value={activeVariant === "refined_hard_surface" ? "refined_hard_surface" : "master"}
+                  onChange={(v) => onSelectVariant(v)}
+                  options={[
+                    { value: "master", label: "Original" },
+                    { value: "refined_hard_surface", label: "Cleaned" },
+                  ]}
+                />
               </div>
             )}
 
             {hardDeriv?.comparison && (
               <div className="kv-list">
                 <div className="kv-row">
-                  <span className="kv-label">Primitives fitted</span>
+                  <span className="kv-label">Primitives</span>
                   <span className="mono-xs mono-num">
-                    {hardDeriv.stats?.planes_fitted ?? 0} planes · {hardDeriv.stats?.cylinders_fitted ?? 0} cylinders ·{" "}
+                    {hardDeriv.stats?.planes_fitted ?? 0} planes · {hardDeriv.stats?.cylinders_fitted ?? 0} cyl ·{" "}
                     {hardDeriv.stats?.edge_chains_aligned ?? 0} edges
                   </span>
                 </div>
                 <div className="kv-row">
-                  <span className="kv-label">Flatness gain / p95 drift</span>
+                  <span className="kv-label">Flatness / Drift</span>
                   <span className="mono-xs mono-num">
                     {hardDeriv.comparison.deltas.flatness_improvement_deg >= 0 ? "+" : ""}
                     {hardDeriv.comparison.deltas.flatness_improvement_deg.toFixed(3)}° ·{" "}
@@ -299,30 +295,9 @@ export const RefinePanel: React.FC<Props> = ({
             )}
 
             <DisclosureSection title="Cleanup parameters" summary={`Crease ${creaseAngle}°`}>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={fitPlanes}
-                  onChange={(e) => setFitPlanes(e.target.checked)}
-                />
-                <span>Fit planar surfaces</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={fitCylinders}
-                  onChange={(e) => setFitCylinders(e.target.checked)}
-                />
-                <span>Fit cylindrical arcs</span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={straightenEdges}
-                  onChange={(e) => setStraightenEdges(e.target.checked)}
-                />
-                <span>Align sharp edge chains</span>
-              </label>
+              <StudioToggle label="Fit planar surfaces" checked={fitPlanes} onChange={setFitPlanes} />
+              <StudioToggle label="Fit cylindrical arcs" checked={fitCylinders} onChange={setFitCylinders} />
+              <StudioToggle label="Align sharp edge chains" checked={straightenEdges} onChange={setStraightenEdges} />
               <div className="field-row">
                 <label htmlFor="mesh-max-dev" className="field-label">
                   Max deviation
@@ -357,29 +332,25 @@ export const RefinePanel: React.FC<Props> = ({
           </section>
 
           <section className="inspector-section">
-            <div className="section-heading">Re-bake from Stage Cache</div>
+            <div className="section-heading">Re-bake from Cache</div>
             <p className="field-hint">
-              Re-extract the mesh with a different surface profile if cached stage intermediates exist.
+              Re-extract the mesh with another surface profile when stage cache exists.
             </p>
-            <div className="seg-group">
-              {(["default", "hard_surface", "organic"] as GeometryProfile[]).map((prof) => (
-                <button
-                  key={prof}
-                  type="button"
-                  className={`seg-btn ${qr?.geometry_profile === prof ? "active" : ""}`}
-                  disabled={!canRefineMesh || reprocessingProfile !== null}
-                  onClick={() => void handleReprocessProfile(prof)}
-                >
-                  {reprocessingProfile === prof
-                    ? "Queuing…"
-                    : prof === "hard_surface"
-                    ? "Hard-Surface"
-                    : prof === "organic"
-                    ? "Organic"
-                    : "Balanced"}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<GeometryProfile>
+              compact
+              ariaLabel="Re-bake surface profile"
+              value={(qr?.geometry_profile || "default") as GeometryProfile}
+              onChange={(prof) => {
+                if (canRefineMesh && reprocessingProfile === null) {
+                  void handleReprocessProfile(prof);
+                }
+              }}
+              options={[
+                { value: "default", label: reprocessingProfile === "default" ? "Queuing…" : "Balanced", disabled: !canRefineMesh || reprocessingProfile !== null },
+                { value: "hard_surface", label: reprocessingProfile === "hard_surface" ? "Queuing…" : "Hard-Surface", disabled: !canRefineMesh || reprocessingProfile !== null },
+                { value: "organic", label: reprocessingProfile === "organic" ? "Queuing…" : "Organic", disabled: !canRefineMesh || reprocessingProfile !== null },
+              ]}
+            />
           </section>
 
           {qr && (

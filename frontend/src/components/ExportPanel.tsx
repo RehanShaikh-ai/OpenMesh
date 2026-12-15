@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { Check, Download, Loader2, Package, RefreshCw, RotateCcw } from "lucide-react";
 import { studioApi } from "../api";
+import { formatAssetTitle } from "../utils/assetTitle";
 import { DisclosureSection } from "./ui/DisclosureSection";
 import { EmptyState } from "./ui/EmptyState";
+import { StudioToggle } from "./ui/StudioToggle";
 import type { ExportPresetOption, JobRecord, SimplificationBackend } from "../types";
 
 interface Props {
@@ -57,8 +59,8 @@ export const ExportPanel: React.FC<Props> = ({
         title="No completed 3D asset selected"
         description={
           job
-            ? `Current job "${job.source_filename}" is ${job.stage.toLowerCase()}. Export unlocks once generation completes.`
-            : "Select a completed 3D asset from the Library to export master or game-ready GLB files."
+            ? `${formatAssetTitle(job)} is ${job.stage.toLowerCase()}. Export unlocks once generation completes.`
+            : "Select a completed 3D asset from the Library to export GLB files."
         }
         actionLabel="Browse Library"
         onAction={onOpenLibrary}
@@ -90,25 +92,22 @@ export const ExportPanel: React.FC<Props> = ({
   };
 
   return (
-    <div className="inspector-stack">
+    <div className="export-dialog-stack">
       <section className="inspector-section">
-        <div className="section-heading">Export Options</div>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={applyTransform}
-            onChange={(e) => setApplyTransform(e.target.checked)}
-          />
-          <span>Include orientation &amp; scale adjustments</span>
-        </label>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={applyLookDev}
-            onChange={(e) => setApplyLookDev(e.target.checked)}
-          />
-          <span>Bake LookDev color &amp; material adjustments</span>
-        </label>
+        <div className="row-between">
+          <div className="section-heading">Bake Options</div>
+          <span className="mono-xs muted-text">{formatAssetTitle(job)}</span>
+        </div>
+        <StudioToggle
+          label="Bake orientation & scale adjustments"
+          checked={applyTransform}
+          onChange={setApplyTransform}
+        />
+        <StudioToggle
+          label="Bake LookDev color & material adjustments"
+          checked={applyLookDev}
+          onChange={setApplyLookDev}
+        />
 
         <DisclosureSection
           title="Simplification settings"
@@ -228,7 +227,7 @@ export const ExportPanel: React.FC<Props> = ({
       <section className="inspector-section">
         <div className="section-heading">Optimized Presets (Local CPU)</div>
         <p className="field-hint">
-          Create lighter variants for game engines or web viewers without touching your master asset.
+          Lightweight game or web derivatives; Master GLB remains untouched.
         </p>
         <div className="export-list">
           {exportPresets.map((p) => {

@@ -2,13 +2,12 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   BookmarkPlus,
   Camera,
-  Check,
   Crosshair,
   Eye,
+  Layers,
   Loader2,
   Redo2,
   RotateCcw,
-  Sparkles,
   SplitSquareHorizontal,
   Trash2,
   Undo2,
@@ -16,6 +15,10 @@ import {
   X,
 } from "lucide-react";
 import { studioApi } from "../api";
+import { DisclosureSection } from "./ui/DisclosureSection";
+import { ScrubField } from "./ui/ScrubField";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { StudioToggle } from "./ui/StudioToggle";
 import { adaptPresetToAsset, interpolateLookConfig } from "../lookdev/assetProfiler";
 import { BUILTIN_LOOK_PRESETS, NEUTRAL_LOOK_CONFIG, cloneLookConfig, lookConfigToMaterialRefinePayload } from "../lookdev/presets";
 import {
@@ -91,6 +94,15 @@ interface SliderFieldProps {
   onChange: (val: number) => void;
 }
 
+const LIGHT_RIG_SWATCHES: Record<string, { spec: string; key: string; fill: string; bg: string }> = {
+  neutral_studio: { spec: "5500K · Neutral", key: "#E8E9E6", fill: "#909590", bg: "#1A1C1E" },
+  warm_architectural: { spec: "4200K · Sunlit", key: "#F2BB8D", fill: "#73C7B2", bg: "#201D1A" },
+  golden_hour: { spec: "3400K · Amber", key: "#E8A66E", fill: "#6A8291", bg: "#221C18" },
+  soft_overcast: { spec: "6200K · Sky", key: "#D5DFDC", fill: "#7E8B88", bg: "#181C1C" },
+  product_render: { spec: "5200K · 3-Point", key: "#F5F6F4", fill: "#ADCFC6", bg: "#16191B" },
+  night_interior_glow: { spec: "7400K · Night", key: "#88A7BC", fill: "#F2BB8D", bg: "#12161B" },
+};
+
 const SliderField: React.FC<SliderFieldProps> = ({
   label,
   value,
@@ -101,21 +113,17 @@ const SliderField: React.FC<SliderFieldProps> = ({
   decimals = 2,
   onChange,
 }) => (
-  <label className="slider-row look-slider-row">
-    <span className="look-slider-label">{label}</span>
-    <input
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-    />
-    <span className="mono-xs look-slider-val">
-      {value.toFixed(decimals)}
-      {unit}
-    </span>
-  </label>
+  <ScrubField
+    label={label}
+    value={value}
+    min={min}
+    max={max}
+    step={step}
+    bipolar={min < 0 && max > 0}
+    unit={unit}
+    precision={decimals}
+    onChange={onChange}
+  />
 );
 
 export const LookDevPanel: React.FC<Props> = ({
@@ -359,15 +367,14 @@ export const LookDevPanel: React.FC<Props> = ({
     <>
       <div className="drawer-section">
         <div className="row-between">
-          <div className="section-heading">Look Presets</div>
-          <label className="checkbox-row-sm" title="Adapt preset exposure, contrast, and window thresholds to this asset">
-            <input
-              type="checkbox"
-              checked={lookConfig.adaptivePreset}
-              onChange={(e) => handleToggleAdaptive(e.target.checked)}
-            />
-            <span>Adaptive</span>
-          </label>
+          <div className="section-heading">Studio Light Rigs</div>
+          <StudioToggle
+            compact
+            label="Adaptive"
+            checked={lookConfig.adaptivePreset}
+            onChange={handleToggleAdaptive}
+            title="Adapt preset exposure, contrast, and window thresholds to this asset"
+          />
         </div>
 
         <SliderField
@@ -379,250 +386,230 @@ export const LookDevPanel: React.FC<Props> = ({
           onChange={handleStrengthChange}
         />
 
-        <div className="look-preset-grid">
-          {BUILTIN_LOOK_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`look-preset-card ${activePresetId === p.id ? "active" : ""}`}
-              onClick={() => onSelectPreset(p)}
-            >
-              <div className="look-preset-top">
-                <span className="look-preset-name">{p.name}</span>
-                {activePresetId === p.id && <Check size={12} className="text-accent" />}
-              </div>
-              <span className="look-preset-desc">{p.description}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="drawer-section">
-        <div className="row-between">
-          <div className="section-heading">Iterative Render Match</div>
-          <span className="mono-xs muted-text">Local Coarse-to-Fine</span>
-        </div>
-        <p className="muted-xs">
-          Masks foreground, aligns camera silhouette (auto or current manual view), and matches regional colors, shadows, highlights, and contrast without altering material identity.
-        </p>
-
-        <div className="inline-field-row">
-          <span className="muted-xs">Camera Alignment</span>
-          <div className="seg-group">
-            <button
-              type="button"
-              className={`seg-btn ${cameraMatchMode === "auto" ? "active" : ""}`}
-              disabled={analyzingRef}
-              onClick={() => setCameraMatchMode("auto")}
-            >
-              Auto Align
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${cameraMatchMode === "manual" ? "active" : ""}`}
-              disabled={analyzingRef}
-              onClick={() => setCameraMatchMode("manual")}
-              title="Keep your current viewport camera angle and skip automatic camera sweep"
-            >
-              Manual View
-            </button>
-          </div>
-        </div>
-
-        <div className="inline-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-xs"
-            disabled={!activeJobRefUrl || analyzingRef}
-            onClick={() => void handleAnalyzeReference()}
-          >
-            {analyzingRef ? <Loader2 size={12} className="spin" /> : <Wand2 size={12} />}
-            {analyzingRef ? "Matching…" : "Match Reference"}
-          </button>
-          {analyzingRef && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-xs"
-              onClick={() => {
-                matchAbortRef.current.aborted = true;
-              }}
-            >
-              Stop
-            </button>
-          )}
-          {refAnalysis && !analyzingRef && (
-            <button
-              type="button"
-              className={`btn btn-secondary btn-xs ${compareMode === "split" ? "is-active" : ""}`}
-              onClick={() => onCompareModeChange(compareMode === "split" ? "off" : "split")}
-            >
-              <SplitSquareHorizontal size={12} />
-              {compareMode === "split" ? "Hide Split" : "Before / After"}
-            </button>
-          )}
-        </div>
-
-        {matchProgress && (
-          <div className="ref-analysis-card">
-            <div className="kv-row">
-              <span className="kv-label">Stage</span>
-              <span className="mono-xs">
-                {matchProgress.stage} ({matchProgress.iteration}/{matchProgress.maxIterations})
-              </span>
-            </div>
-            {matchProgress.silhouetteIoU !== undefined && (
-              <div className="kv-row">
-                <span className="kv-label">Silhouette IoU</span>
-                <span className="mono-xs">{(matchProgress.silhouetteIoU * 100).toFixed(0)}%</span>
-              </div>
-            )}
-            {matchProgress.initialLoss > 0 && (
-              <div className="kv-row">
-                <span className="kv-label">Regional Loss</span>
-                <span className="mono-xs">
-                  {matchProgress.initialLoss.toFixed(3)} → {matchProgress.currentLoss.toFixed(3)}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-
-        <SliderField
-          label="Match Strength"
-          value={refStrength}
-          min={0.1}
-          max={1.0}
-          step={0.05}
-          onChange={handleRefStrengthChange}
-        />
-
-        {refAnalysis && !matchProgress && (
-          <div className="ref-analysis-card">
-            {refAnalysis.rejectedRegression && (
-              <div className="info-note-box text-warn">
-                No lower-loss match found; retained baseline look (rejected regression).
-              </div>
-            )}
-            {refAnalysis.cameraAlignmentUncertain && (
-              <div className="info-note-box text-warn">
-                Auto camera IoU was low ({((refAnalysis.silhouetteIoU ?? 0) * 100).toFixed(0)}%). Orbit manually to match the reference angle, then click{" "}
-                <button
-                  type="button"
-                  className="link-inline-btn"
-                  onClick={() => {
-                    setCameraMatchMode("manual");
-                    void handleAnalyzeReference(undefined, "manual");
-                  }}
-                >
-                  Re-match Current View
-                </button>
-                .
-              </div>
-            )}
-            <div className="kv-row">
-              <span className="kv-label">Regional Loss</span>
-              <span className="mono-xs">
-                {refAnalysis.initialLoss?.toFixed(3) ?? "--"} → {refAnalysis.finalLoss?.toFixed(3) ?? "--"}
-                {refAnalysis.improvementPct !== undefined
-                  ? ` (${refAnalysis.improvementPct >= 0 ? "-" : "+"}${Math.abs(refAnalysis.improvementPct)}%)`
-                  : ""}
-              </span>
-            </div>
-            <div className="kv-row">
-              <span className="kv-label">Silhouette IoU / Key</span>
-              <span className="mono-xs">
-                {refAnalysis.silhouetteIoU !== undefined ? `${(refAnalysis.silhouetteIoU * 100).toFixed(0)}%` : "--"} ·{" "}
-                {refAnalysis.keyAzimuthDeg}° / {refAnalysis.keyElevationDeg}°
-              </span>
-            </div>
-            {refAnalysis.regionalColorError !== undefined && (
-              <div className="kv-row">
-                <span className="kv-label">Color / Shadow / Hi</span>
-                <span className="mono-xs">
-                  {refAnalysis.regionalColorError.toFixed(3)} · {refAnalysis.shadowError?.toFixed(3)} ·{" "}
-                  {refAnalysis.highlightError?.toFixed(3)}
-                </span>
-              </div>
-            )}
-            {refAnalysis.beforePreviewUrl && refAnalysis.afterPreviewUrl && (
-              <div className="match-compare-thumbs">
-                <div className="match-thumb-cell">
-                  <img src={refAnalysis.beforePreviewUrl} alt="Before Reference Match" />
-                  <span>Before</span>
-                </div>
-                <div className="match-thumb-cell">
-                  <img src={refAnalysis.afterPreviewUrl} alt="After Reference Match" />
-                  <span>After</span>
-                </div>
-                {refAnalysis.referencePreviewUrl && (
-                  <div className="match-thumb-cell">
-                    <img src={refAnalysis.referencePreviewUrl} alt="Target Reference" />
-                    <span>Reference</span>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="drawer-section">
-        <div className="section-heading">Custom Saved Looks</div>
-        {customPresets.length > 0 && (
-          <div className="custom-preset-list">
-            {customPresets.map((cp) => (
-              <div
-                key={cp.id}
-                className={`custom-preset-row ${activePresetId === cp.id ? "active" : ""}`}
+        <div className="rig-grid">
+          {BUILTIN_LOOK_PRESETS.map((p) => {
+            const rig = LIGHT_RIG_SWATCHES[p.id] || {
+              spec: "Custom Rig",
+              key: "#E8E9E6",
+              fill: "#73C7B2",
+              bg: "#18191B",
+            };
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className={`rig-card ${activePresetId === p.id ? "is-active" : ""}`}
+                onClick={() => onSelectPreset(p)}
+                title={p.description}
               >
-                <button
-                  type="button"
-                  className="custom-preset-select"
-                  onClick={() => onSelectPreset(cp)}
-                >
-                  <span className="look-preset-name">{cp.name}</span>
-                  {cp.description && <span className="muted-xs">{cp.description}</span>}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn-xs"
-                  disabled={deletingPresetId === cp.id}
-                  onClick={() => void handleDeleteCustomPreset(cp.id)}
-                  title="Delete custom look preset"
-                >
-                  {deletingPresetId === cp.id ? <Loader2 size={12} className="spin" /> : <Trash2 size={12} />}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+                <span
+                  className="rig-sphere"
+                  aria-hidden="true"
+                  style={{
+                    background: `radial-gradient(circle at 30% 28%, ${rig.key} 0%, ${rig.fill} 58%, ${rig.bg} 100%)`,
+                  }}
+                />
+                <span className="rig-meta">
+                  <span className="rig-name">{p.name}</span>
+                  <span className="rig-spec">{rig.spec}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-        <form className="save-preset-form" onSubmit={(e) => void handleSaveCustomPreset(e)}>
-          <input
-            type="text"
-            className="input-sm"
-            placeholder="Preset name (e.g. Dusk Courtyard)"
-            value={presetName}
-            onChange={(e) => setPresetName(e.target.value)}
-            maxLength={64}
+      <div className="drawer-section">
+        <DisclosureSection title="Reference Match" summary="Align to input photo">
+          <p className="field-hint">
+            Matches scene lighting and color balance to your reference photo without altering material identity.
+          </p>
+
+          <div className="inline-field-row">
+            <span className="muted-xs">Camera Alignment</span>
+            <SegmentedControl<CameraMatchMode>
+              compact
+              ariaLabel="Reference camera alignment"
+              value={cameraMatchMode}
+              onChange={setCameraMatchMode}
+              options={[
+                { value: "auto", label: "Auto Align", disabled: analyzingRef },
+                { value: "manual", label: "Manual View", disabled: analyzingRef, title: "Keep current camera angle" },
+              ]}
+            />
+          </div>
+
+          <div className="inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-xs"
+              disabled={!activeJobRefUrl || analyzingRef}
+              onClick={() => void handleAnalyzeReference()}
+            >
+              {analyzingRef ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <Wand2 size={13} aria-hidden="true" />}
+              <span>{analyzingRef ? "Matching…" : "Match Reference"}</span>
+            </button>
+            {analyzingRef && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => {
+                  matchAbortRef.current.aborted = true;
+                }}
+              >
+                Stop
+              </button>
+            )}
+            {refAnalysis && !analyzingRef && (
+              <button
+                type="button"
+                className={`btn btn-secondary btn-xs ${compareMode !== "off" ? "is-active" : ""}`}
+                onClick={() => onCompareModeChange(compareMode === "split" ? "off" : "split")}
+              >
+                <SplitSquareHorizontal size={13} aria-hidden="true" />
+                <span>{compareMode === "split" ? "Hide Split" : "Split Compare"}</span>
+              </button>
+            )}
+          </div>
+
+          {matchProgress && (
+            <div className="ref-analysis-card">
+              <div className="kv-row">
+                <span className="kv-label">Stage</span>
+                <span className="mono-xs">
+                  {matchProgress.stage} ({matchProgress.iteration}/{matchProgress.maxIterations})
+                </span>
+              </div>
+              {matchProgress.silhouetteIoU !== undefined && (
+                <div className="kv-row">
+                  <span className="kv-label">Silhouette Match</span>
+                  <span className="mono-xs">{(matchProgress.silhouetteIoU * 100).toFixed(0)}%</span>
+                </div>
+              )}
+              {matchProgress.initialLoss > 0 && (
+                <div className="kv-row">
+                  <span className="kv-label">Color Fit</span>
+                  <span className="mono-xs">
+                    {matchProgress.initialLoss.toFixed(3)} → {matchProgress.currentLoss.toFixed(3)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <SliderField
+            label="Match Strength"
+            value={refStrength}
+            min={0.1}
+            max={1.0}
+            step={0.05}
+            onChange={handleRefStrengthChange}
           />
-          <input
-            type="text"
-            className="input-sm"
-            placeholder="Optional description"
-            value={presetDesc}
-            onChange={(e) => setPresetDesc(e.target.value)}
-            maxLength={160}
-          />
-          <button
-            type="submit"
-            className="btn btn-secondary btn-xs"
-            disabled={!presetName.trim() || savingPreset}
-          >
-            {savingPreset ? <Loader2 size={12} className="spin" /> : <BookmarkPlus size={12} />}
-            Save Current Look
-          </button>
-        </form>
+
+          {refAnalysis && !matchProgress && (
+            <div className="ref-analysis-card">
+              {refAnalysis.rejectedRegression && (
+                <div className="info-note-box text-warn">
+                  Retained baseline look (no closer match found).
+                </div>
+              )}
+              {refAnalysis.cameraAlignmentUncertain && (
+                <div className="info-note-box text-warn">
+                  Low silhouette overlap ({((refAnalysis.silhouetteIoU ?? 0) * 100).toFixed(0)}%). Orbit manually and{" "}
+                  <button
+                    type="button"
+                    className="link-inline-btn"
+                    onClick={() => {
+                      setCameraMatchMode("manual");
+                      void handleAnalyzeReference(undefined, "manual");
+                    }}
+                  >
+                    Re-match Current View
+                  </button>
+                </div>
+              )}
+              <div className="kv-row">
+                <span className="kv-label">Silhouette / Key</span>
+                <span className="mono-xs">
+                  {refAnalysis.silhouetteIoU !== undefined ? `${(refAnalysis.silhouetteIoU * 100).toFixed(0)}%` : "--"} ·{" "}
+                  {refAnalysis.keyAzimuthDeg}° / {refAnalysis.keyElevationDeg}°
+                </span>
+              </div>
+              {refAnalysis.beforePreviewUrl && refAnalysis.afterPreviewUrl && (
+                <div className="match-compare-thumbs">
+                  <div className="match-thumb-cell">
+                    <img src={refAnalysis.beforePreviewUrl} alt="Before Reference Match" />
+                    <span>Before</span>
+                  </div>
+                  <div className="match-thumb-cell">
+                    <img src={refAnalysis.afterPreviewUrl} alt="After Reference Match" />
+                    <span>After</span>
+                  </div>
+                  {refAnalysis.referencePreviewUrl && (
+                    <div className="match-thumb-cell">
+                      <img src={refAnalysis.referencePreviewUrl} alt="Target Reference" />
+                      <span>Reference</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </DisclosureSection>
+      </div>
+
+      <div className="drawer-section">
+        <DisclosureSection title="Saved Looks" summary={`${customPresets.length}`}>
+          {customPresets.length > 0 && (
+            <div className="custom-preset-list">
+              {customPresets.map((cp) => (
+                <div
+                  key={cp.id}
+                  className={`custom-preset-row ${activePresetId === cp.id ? "active" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="custom-preset-select"
+                    onClick={() => onSelectPreset(cp)}
+                  >
+                    <span className="look-preset-name">{cp.name}</span>
+                    {cp.description && <span className="muted-xs">{cp.description}</span>}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn-xs"
+                    disabled={deletingPresetId === cp.id}
+                    onClick={() => void handleDeleteCustomPreset(cp.id)}
+                    title="Delete saved look"
+                    aria-label={`Delete ${cp.name}`}
+                  >
+                    {deletingPresetId === cp.id ? <Loader2 size={12} className="spin" /> : <Trash2 size={12} />}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form className="save-preset-form" onSubmit={(e) => void handleSaveCustomPreset(e)}>
+            <input
+              type="text"
+              className="input-sm"
+              aria-label="Custom look preset name"
+              placeholder="Preset name"
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              maxLength={64}
+            />
+            <button
+              type="submit"
+              className="btn btn-secondary btn-xs"
+              disabled={!presetName.trim() || savingPreset}
+            >
+              {savingPreset ? <Loader2 size={12} className="spin" /> : <BookmarkPlus size={12} />}
+              <span>Save Current Look</span>
+            </button>
+          </form>
+        </DisclosureSection>
       </div>
     </>
   );
@@ -630,51 +617,50 @@ export const LookDevPanel: React.FC<Props> = ({
   return (
     <div className={embedded ? "embedded-panel-body" : "side-drawer drawer-right lookdev-drawer"} aria-label="Appearance and Look Development">
       <div className={embedded ? "embedded-subtoolbar" : "drawer-header"}>
-        <div className="seg-group" aria-label="LookDev Mode">
-          <button
-            type="button"
-            className={`seg-btn ${uiMode === "simple" ? "active" : ""}`}
-            onClick={() => handleSetUiMode("simple")}
-          >
-            Simple
-          </button>
-          <button
-            type="button"
-            className={`seg-btn ${uiMode === "advanced" ? "active" : ""}`}
-            onClick={() => handleSetUiMode("advanced")}
-          >
-            Advanced
-          </button>
-        </div>
+        <SegmentedControl<LookUiMode>
+          compact
+          ariaLabel="LookDev complexity"
+          value={uiMode}
+          onChange={handleSetUiMode}
+          options={[
+            { value: "simple", label: "Simple" },
+            { value: "advanced", label: "Advanced" },
+          ]}
+        />
         <div className="drawer-header-actions">
           <button
             type="button"
             className="icon-btn"
             onClick={onUndo}
             disabled={!canUndo}
-            title="Undo look edit"
+            title="Undo look edit (Ctrl+Z)"
             aria-label="Undo look edit"
           >
-            <Undo2 size={14} />
+            <Undo2 size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
             className="icon-btn"
             onClick={onRedo}
             disabled={!canRedo}
-            title="Redo look edit"
+            title="Redo look edit (Ctrl+Shift+Z)"
             aria-label="Redo look edit"
           >
-            <Redo2 size={14} />
+            <Redo2 size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
+            aria-pressed={compareMode !== "off"}
             className={`icon-btn ${compareMode !== "off" ? "is-active" : ""}`}
-            onClick={() => onCompareModeChange(compareMode === "split" ? "off" : "split")}
-            title="Toggle Before / After Split Compare"
-            aria-label="Toggle split comparison"
+            onClick={() =>
+              onCompareModeChange(
+                compareMode === "off" ? "split" : compareMode === "split" ? "before" : "off"
+              )
+            }
+            title="Cycle Before / After Compare (Off → Split → Neutral)"
+            aria-label="Cycle comparison mode"
           >
-            <SplitSquareHorizontal size={14} />
+            <SplitSquareHorizontal size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -683,11 +669,11 @@ export const LookDevPanel: React.FC<Props> = ({
             title="Reset Look to Neutral Studio"
             aria-label="Reset look"
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={14} aria-hidden="true" />
           </button>
           {!embedded && (
             <button type="button" className="icon-btn" onClick={onClose} title="Close" aria-label="Close Look Dev">
-              <X size={15} />
+              <X size={15} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -722,7 +708,7 @@ export const LookDevPanel: React.FC<Props> = ({
         {uiMode === "simple" && (
           <>
             <div className="drawer-section">
-              <div className="section-heading">Intuitive Controls</div>
+              <div className="section-heading">Scene Balance</div>
               <SliderField
                 label="Warmth"
                 value={simpleVals.warmth}
@@ -774,28 +760,6 @@ export const LookDevPanel: React.FC<Props> = ({
             </div>
 
             {renderPresetGridAndMatch()}
-
-            <div className="drawer-section">
-              <div className="inline-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-xs"
-                  disabled={!canModifyGlb || bakingMaterials}
-                  onClick={() => void handleBakeMaterials()}
-                >
-                  {bakingMaterials ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
-                  Bake Material Refinement
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  disabled={!canModifyGlb}
-                  onClick={onCaptureRender}
-                >
-                  <Camera size={12} /> Capture PNG
-                </button>
-              </div>
-            </div>
           </>
         )}
 
@@ -988,7 +952,7 @@ export const LookDevPanel: React.FC<Props> = ({
         {uiMode === "advanced" && tab === "materials" && (
           <>
             <div className="drawer-section">
-              <div className="section-heading">Global PBR Surface Tuning</div>
+              <div className="section-heading">Core PBR Surface</div>
               <SliderField
                 label="Roughness Scale"
                 value={lookConfig.materialRefinement.roughnessScale}
@@ -1037,230 +1001,231 @@ export const LookDevPanel: React.FC<Props> = ({
                 step={0.05}
                 onChange={(v) => updateSection("materialRefinement", { aoMapIntensity: v })}
               />
-              <SliderField
-                label="Specular"
-                value={lookConfig.materialRefinement.specularIntensity}
-                min={0.0}
-                max={2.0}
-                step={0.05}
-                onChange={(v) => updateSection("materialRefinement", { specularIntensity: v })}
-              />
-              <SliderField
-                label="Clearcoat"
-                value={lookConfig.materialRefinement.clearcoat}
-                min={0.0}
-                max={1.0}
-                step={0.02}
-                onChange={(v) => updateSection("materialRefinement", { clearcoat: v })}
-              />
-              <SliderField
-                label="IOR"
-                value={lookConfig.materialRefinement.ior}
-                min={1.0}
-                max={2.4}
-                step={0.02}
-                onChange={(v) => updateSection("materialRefinement", { ior: v })}
-              />
-              <SliderField
-                label="Sheen"
-                value={lookConfig.materialRefinement.sheen}
-                min={0.0}
-                max={1.0}
-                step={0.02}
-                onChange={(v) => updateSection("materialRefinement", { sheen: v })}
-              />
-            </div>
 
-            <div className="drawer-section">
-              <div className="section-heading">Base Color (Linear Space)</div>
-              <SliderField
-                label="Albedo Brightness"
-                value={lookConfig.materialRefinement.albedoBrightness}
-                min={0.5}
-                max={1.6}
-                step={0.02}
-                onChange={(v) => updateSection("materialRefinement", { albedoBrightness: v })}
-              />
-              <SliderField
-                label="Albedo Contrast"
-                value={lookConfig.materialRefinement.albedoContrast}
-                min={0.6}
-                max={1.6}
-                step={0.02}
-                onChange={(v) => updateSection("materialRefinement", { albedoContrast: v })}
-              />
-              <SliderField
-                label="Albedo Saturation"
-                value={lookConfig.materialRefinement.albedoSaturation}
-                min={0.0}
-                max={1.8}
-                step={0.02}
-                onChange={(v) => updateSection("materialRefinement", { albedoSaturation: v })}
-              />
-              <SliderField
-                label="Albedo Warmth"
-                value={lookConfig.materialRefinement.albedoWarmth}
-                min={-0.4}
-                max={0.4}
-                step={0.02}
-                onChange={(v) => updateSection("materialRefinement", { albedoWarmth: v })}
-              />
-            </div>
-
-            <div className="drawer-section">
-              <div className="section-heading">Glass & Transparent Materials</div>
-              <div className="inline-field-row">
-                <span>Transparency</span>
-                <select
-                  value={lookConfig.materialRefinement.transparencyMode ?? "auto"}
-                  onChange={(e) =>
-                    updateSection("materialRefinement", {
-                      transparencyMode: e.target.value as TransparencyMode,
-                    })
-                  }
-                >
-                  <option value="auto">Auto (Smart Separate)</option>
-                  <option value="opaque">Force Opaque</option>
-                  <option value="mask">Alpha Mask</option>
-                  <option value="blend">Alpha Blend</option>
-                </select>
-              </div>
-              {(lookConfig.materialRefinement.transparencyMode ?? "auto") === "mask" && (
+              <DisclosureSection title="Specular, Coat & IOR" summary={`IOR ${lookConfig.materialRefinement.ior.toFixed(2)}`}>
                 <SliderField
-                  label="Alpha Cutoff"
-                  value={lookConfig.materialRefinement.alphaCutoff ?? 0.5}
-                  min={0.05}
-                  max={0.95}
+                  label="Specular"
+                  value={lookConfig.materialRefinement.specularIntensity}
+                  min={0.0}
+                  max={2.0}
                   step={0.05}
-                  onChange={(v) => updateSection("materialRefinement", { alphaCutoff: v })}
+                  onChange={(v) => updateSection("materialRefinement", { specularIntensity: v })}
                 />
-              )}
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={lookConfig.glassMaterial.enabled}
-                  onChange={(e) => updateSection("glassMaterial", { enabled: e.target.checked })}
+                <SliderField
+                  label="Clearcoat"
+                  value={lookConfig.materialRefinement.clearcoat}
+                  min={0.0}
+                  max={1.0}
+                  step={0.02}
+                  onChange={(v) => updateSection("materialRefinement", { clearcoat: v })}
                 />
-                <span>Enhance Glass / Glazing Regions</span>
-              </label>
-              <SliderField
-                label="Glass Opacity"
-                value={lookConfig.glassMaterial.opacity}
-                min={0.08}
-                max={0.95}
-                step={0.02}
-                onChange={(v) => updateSection("glassMaterial", { opacity: v })}
-              />
-              <SliderField
-                label="Glass Roughness"
-                value={lookConfig.glassMaterial.roughness}
-                min={0.01}
-                max={0.6}
-                step={0.01}
-                onChange={(v) => updateSection("glassMaterial", { roughness: v })}
-              />
-              <SliderField
-                label="Transmission"
-                value={lookConfig.glassMaterial.transmission}
-                min={0.0}
-                max={0.95}
-                step={0.02}
-                onChange={(v) => updateSection("glassMaterial", { transmission: v })}
-              />
-              <SliderField
-                label="Glass IOR"
-                value={lookConfig.glassMaterial.ior}
-                min={1.1}
-                max={2.2}
-                step={0.02}
-                onChange={(v) => updateSection("glassMaterial", { ior: v })}
-              />
-              <div className="color-field-row">
-                <span>Glass Tint</span>
-                <input
-                  type="color"
-                  value={lookConfig.glassMaterial.tintColor}
-                  onChange={(e) => updateSection("glassMaterial", { tintColor: e.target.value })}
+                <SliderField
+                  label="IOR"
+                  value={lookConfig.materialRefinement.ior}
+                  min={1.0}
+                  max={2.4}
+                  step={0.02}
+                  onChange={(v) => updateSection("materialRefinement", { ior: v })}
                 />
-              </div>
-              <SliderField
-                label="Tint Strength"
-                value={lookConfig.glassMaterial.tintStrength}
-                min={0}
-                max={1}
-                step={0.05}
-                onChange={(v) => updateSection("glassMaterial", { tintStrength: v })}
-              />
+                <SliderField
+                  label="Sheen"
+                  value={lookConfig.materialRefinement.sheen}
+                  min={0.0}
+                  max={1.0}
+                  step={0.02}
+                  onChange={(v) => updateSection("materialRefinement", { sheen: v })}
+                />
+              </DisclosureSection>
             </div>
 
             <div className="drawer-section">
-              <div className="section-heading">Window Emissive & Baking</div>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={lookConfig.windowEmissive.enabled}
-                  onChange={(e) => updateSection("windowEmissive", { enabled: e.target.checked })}
+              <DisclosureSection title="Base Color (Linear)" summary={`${lookConfig.materialRefinement.albedoBrightness.toFixed(2)}x`}>
+                <SliderField
+                  label="Albedo Brightness"
+                  value={lookConfig.materialRefinement.albedoBrightness}
+                  min={0.5}
+                  max={1.6}
+                  step={0.02}
+                  onChange={(v) => updateSection("materialRefinement", { albedoBrightness: v })}
                 />
-                <span>Enable Window Emissive Glow</span>
-              </label>
-              <div className="color-field-row">
-                <span>Glow Color</span>
-                <input
-                  type="color"
-                  value={lookConfig.windowEmissive.color}
-                  onChange={(e) => updateSection("windowEmissive", { color: e.target.value })}
+                <SliderField
+                  label="Albedo Contrast"
+                  value={lookConfig.materialRefinement.albedoContrast}
+                  min={0.6}
+                  max={1.6}
+                  step={0.02}
+                  onChange={(v) => updateSection("materialRefinement", { albedoContrast: v })}
                 />
-              </div>
-              <SliderField
-                label="Glow Intensity"
-                value={lookConfig.windowEmissive.intensity}
-                min={0.0}
-                max={5.0}
-                step={0.1}
-                onChange={(v) => updateSection("windowEmissive", { intensity: v })}
-              />
-              <div className="inline-field-row">
-                <span className="muted-xs">Window Mask</span>
-                <select
-                  className="select-xs"
-                  value={lookConfig.windowEmissive.detectionMode}
-                  onChange={(e) =>
-                    updateSection("windowEmissive", {
-                      detectionMode: e.target.value as WindowDetectionMode,
-                    })
-                  }
-                >
-                  <option value="auto">Auto (Alpha or Dark Recess)</option>
-                  <option value="alpha_glass">Alpha / Translucent Glass</option>
-                  <option value="dark_recess">Dark Window Recess</option>
-                  <option value="all">Full Material</option>
-                </select>
-              </div>
-              <SliderField
-                label="Dark Threshold"
-                value={lookConfig.windowEmissive.darkThreshold}
-                min={0.04}
-                max={0.65}
-                step={0.02}
-                onChange={(v) => updateSection("windowEmissive", { darkThreshold: v })}
-              />
+                <SliderField
+                  label="Albedo Saturation"
+                  value={lookConfig.materialRefinement.albedoSaturation}
+                  min={0.0}
+                  max={1.8}
+                  step={0.02}
+                  onChange={(v) => updateSection("materialRefinement", { albedoSaturation: v })}
+                />
+                <SliderField
+                  label="Albedo Warmth"
+                  value={lookConfig.materialRefinement.albedoWarmth}
+                  min={-0.4}
+                  max={0.4}
+                  step={0.02}
+                  onChange={(v) => updateSection("materialRefinement", { albedoWarmth: v })}
+                />
+              </DisclosureSection>
+            </div>
 
-              <button
-                type="button"
-                className="btn btn-primary btn-xs"
-                disabled={!canModifyGlb || bakingMaterials}
-                onClick={() => void handleBakeMaterials()}
+            <div className="drawer-section">
+              <DisclosureSection
+                title="Glass & Transparency"
+                summary={lookConfig.glassMaterial.enabled ? "Enabled" : (lookConfig.materialRefinement.transparencyMode ?? "auto")}
               >
-                {bakingMaterials ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
-                Bake Material Refinement ($0 GPU)
-              </button>
+                <div className="inline-field-row">
+                  <span className="muted-xs">Transparency</span>
+                  <select
+                    aria-label="Transparency mode"
+                    value={lookConfig.materialRefinement.transparencyMode ?? "auto"}
+                    onChange={(e) =>
+                      updateSection("materialRefinement", {
+                        transparencyMode: e.target.value as TransparencyMode,
+                      })
+                    }
+                  >
+                    <option value="auto">Auto (Smart Separate)</option>
+                    <option value="opaque">Force Opaque</option>
+                    <option value="mask">Alpha Mask</option>
+                    <option value="blend">Alpha Blend</option>
+                  </select>
+                </div>
+                {(lookConfig.materialRefinement.transparencyMode ?? "auto") === "mask" && (
+                  <SliderField
+                    label="Alpha Cutoff"
+                    value={lookConfig.materialRefinement.alphaCutoff ?? 0.5}
+                    min={0.05}
+                    max={0.95}
+                    step={0.05}
+                    onChange={(v) => updateSection("materialRefinement", { alphaCutoff: v })}
+                  />
+                )}
+                <StudioToggle
+                  label="Enhance Glass Regions"
+                  checked={lookConfig.glassMaterial.enabled}
+                  onChange={(v) => updateSection("glassMaterial", { enabled: v })}
+                />
+                <SliderField
+                  label="Glass Opacity"
+                  value={lookConfig.glassMaterial.opacity}
+                  min={0.08}
+                  max={0.95}
+                  step={0.02}
+                  onChange={(v) => updateSection("glassMaterial", { opacity: v })}
+                />
+                <SliderField
+                  label="Glass Roughness"
+                  value={lookConfig.glassMaterial.roughness}
+                  min={0.01}
+                  max={0.6}
+                  step={0.01}
+                  onChange={(v) => updateSection("glassMaterial", { roughness: v })}
+                />
+                <SliderField
+                  label="Transmission"
+                  value={lookConfig.glassMaterial.transmission}
+                  min={0.0}
+                  max={0.95}
+                  step={0.02}
+                  onChange={(v) => updateSection("glassMaterial", { transmission: v })}
+                />
+                <SliderField
+                  label="Glass IOR"
+                  value={lookConfig.glassMaterial.ior}
+                  min={1.1}
+                  max={2.2}
+                  step={0.02}
+                  onChange={(v) => updateSection("glassMaterial", { ior: v })}
+                />
+                <div className="color-field-row">
+                  <span>Glass Tint</span>
+                  <input
+                    type="color"
+                    aria-label="Glass tint color"
+                    value={lookConfig.glassMaterial.tintColor}
+                    onChange={(e) => updateSection("glassMaterial", { tintColor: e.target.value })}
+                  />
+                </div>
+                <SliderField
+                  label="Tint Strength"
+                  value={lookConfig.glassMaterial.tintStrength}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  onChange={(v) => updateSection("glassMaterial", { tintStrength: v })}
+                />
+              </DisclosureSection>
+            </div>
+
+            <div className="drawer-section">
+              <DisclosureSection
+                title="Window Emissive"
+                summary={lookConfig.windowEmissive.enabled ? `${lookConfig.windowEmissive.intensity.toFixed(1)}x` : "Off"}
+              >
+                <StudioToggle
+                  label="Window Emissive Glow"
+                  checked={lookConfig.windowEmissive.enabled}
+                  onChange={(v) => updateSection("windowEmissive", { enabled: v })}
+                />
+                <div className="color-field-row">
+                  <span>Glow Color</span>
+                  <input
+                    type="color"
+                    aria-label="Window glow color"
+                    value={lookConfig.windowEmissive.color}
+                    onChange={(e) => updateSection("windowEmissive", { color: e.target.value })}
+                  />
+                </div>
+                <SliderField
+                  label="Glow Intensity"
+                  value={lookConfig.windowEmissive.intensity}
+                  min={0.0}
+                  max={5.0}
+                  step={0.1}
+                  onChange={(v) => updateSection("windowEmissive", { intensity: v })}
+                />
+                <div className="inline-field-row">
+                  <span className="muted-xs">Window Mask</span>
+                  <select
+                    className="select-xs"
+                    aria-label="Window mask detection"
+                    value={lookConfig.windowEmissive.detectionMode}
+                    onChange={(e) =>
+                      updateSection("windowEmissive", {
+                        detectionMode: e.target.value as WindowDetectionMode,
+                      })
+                    }
+                  >
+                    <option value="auto">Auto (Alpha or Recess)</option>
+                    <option value="alpha_glass">Alpha / Glass</option>
+                    <option value="dark_recess">Dark Recess</option>
+                    <option value="all">Full Material</option>
+                  </select>
+                </div>
+                <SliderField
+                  label="Dark Threshold"
+                  value={lookConfig.windowEmissive.darkThreshold}
+                  min={0.04}
+                  max={0.65}
+                  step={0.02}
+                  onChange={(v) => updateSection("windowEmissive", { darkThreshold: v })}
+                />
+              </DisclosureSection>
+
               {activeVariant === "refined_materials" && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
                   onClick={() => onSelectVariant("master")}
                 >
-                  Switch Back to Neutral Master
+                  Return to Master
                 </button>
               )}
             </div>
@@ -1442,8 +1407,8 @@ export const LookDevPanel: React.FC<Props> = ({
                   disabled={!canModifyGlb || bakingMaterials}
                   onClick={() => void handleBakeMaterials()}
                 >
-                  {bakingMaterials ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
-                  Bake Surface Masks into GLB
+                  {bakingMaterials ? <Loader2 size={12} className="spin" aria-hidden="true" /> : <Layers size={12} aria-hidden="true" />}
+                  <span>Bake Surface Masks into GLB</span>
                 </button>
               </div>
             )}
@@ -1458,6 +1423,7 @@ export const LookDevPanel: React.FC<Props> = ({
                 <span className="muted-xs">Tone Mapping</span>
                 <select
                   className="select-xs"
+                  aria-label="Tone mapping"
                   value={lookConfig.postProcessing.toneMapping}
                   onChange={(e) =>
                     updateSection("postProcessing", {
@@ -1516,16 +1482,11 @@ export const LookDevPanel: React.FC<Props> = ({
 
             <div className="drawer-section">
               <div className="section-heading">Bloom</div>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={lookConfig.postProcessing.bloomEnabled}
-                  onChange={(e) =>
-                    updateSection("postProcessing", { bloomEnabled: e.target.checked })
-                  }
-                />
-                <span>Enable HDR Bloom</span>
-              </label>
+              <StudioToggle
+                label="HDR Bloom"
+                checked={lookConfig.postProcessing.bloomEnabled}
+                onChange={(v) => updateSection("postProcessing", { bloomEnabled: v })}
+              />
               <SliderField
                 label="Bloom Strength"
                 value={lookConfig.postProcessing.bloomStrength}
@@ -1553,17 +1514,12 @@ export const LookDevPanel: React.FC<Props> = ({
             </div>
 
             <div className="drawer-section">
-              <div className="section-heading">Vignette & Render Output</div>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={lookConfig.postProcessing.vignetteEnabled}
-                  onChange={(e) =>
-                    updateSection("postProcessing", { vignetteEnabled: e.target.checked })
-                  }
-                />
-                <span>Enable Vignette</span>
-              </label>
+              <div className="section-heading">Vignette</div>
+              <StudioToggle
+                label="Enable Vignette"
+                checked={lookConfig.postProcessing.vignetteEnabled}
+                onChange={(v) => updateSection("postProcessing", { vignetteEnabled: v })}
+              />
               <SliderField
                 label="Vignette Intensity"
                 value={lookConfig.postProcessing.vignetteIntensity}
@@ -1580,17 +1536,32 @@ export const LookDevPanel: React.FC<Props> = ({
                 step={0.02}
                 onChange={(v) => updateSection("postProcessing", { vignetteSmoothness: v })}
               />
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={!canModifyGlb}
-                onClick={onCaptureRender}
-              >
-                <Camera size={12} /> Capture Styled PNG Render
-              </button>
             </div>
           </>
         )}
+      </div>
+
+      <div className="lookdev-sticky-footer">
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          style={{ flex: 1 }}
+          disabled={!canModifyGlb || bakingMaterials}
+          onClick={() => void handleBakeMaterials()}
+        >
+          {bakingMaterials ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
+          <span>{bakingMaterials ? "Baking…" : "Bake Material Refinement"}</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          disabled={!canModifyGlb}
+          onClick={onCaptureRender}
+          title="Capture rendered PNG snapshot"
+        >
+          <Camera size={14} aria-hidden="true" />
+          <span>PNG</span>
+        </button>
       </div>
     </div>
   );

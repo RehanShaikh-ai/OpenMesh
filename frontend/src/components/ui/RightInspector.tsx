@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { InspectorTab } from "../../types";
 
 interface Props {
   open: boolean;
-  activeTab: InspectorTab;
   width: number;
   onChangeWidth: (next: number) => void;
   onResetWidth: () => void;
@@ -14,12 +12,11 @@ interface Props {
   children: React.ReactNode;
 }
 
-const MIN_WIDTH = 300;
-const MAX_WIDTH = 540;
+const MIN_WIDTH = 320;
+const MAX_WIDTH = 520;
 
 export const RightInspector: React.FC<Props> = ({
   open,
-  activeTab,
   width,
   onChangeWidth,
   onResetWidth,
@@ -67,22 +64,18 @@ export const RightInspector: React.FC<Props> = ({
 
   return (
     <>
-      <div
-        className="inspector-mobile-backdrop"
-        onClick={onClose}
-        aria-hidden="true"
-      />
+      <div className="drawer-mobile-backdrop" onClick={onClose} aria-hidden="true" />
       <aside
+        id="right-refine-panel"
         className={`right-inspector ${dragging ? "is-resizing" : ""}`}
         style={{ width: `${width}px` }}
         aria-label={`${title} inspector`}
-        data-active-tab={activeTab}
       >
         <div
           className="inspector-resize-handle"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize inspector panel"
+          aria-label="Resize Refine inspector"
           aria-valuemin={MIN_WIDTH}
           aria-valuemax={MAX_WIDTH}
           aria-valuenow={width}
@@ -109,30 +102,26 @@ export const RightInspector: React.FC<Props> = ({
           }}
         />
 
-        <div className="inspector-header">
-          <div className="inspector-header-text">
-            <h2 className="inspector-title">{title}</h2>
-            {subtitle && <span className="inspector-subtitle">{subtitle}</span>}
+        <div className="panel-head">
+          <div className="panel-head-text">
+            <h2 className="panel-title">{title}</h2>
+            {subtitle && <span className="panel-subtitle">{subtitle}</span>}
           </div>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            onClick={onClose}
-            aria-label="Collapse inspector"
-            title="Collapse inspector"
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
+          <div className="panel-head-meta">
+            <span className="mono-xs muted-text desktop-only-dim">{width} px</span>
+            <button
+              type="button"
+              className="om-icon-btn"
+              onClick={onClose}
+              aria-label={`Collapse ${title} inspector`}
+              title={`Collapse ${title} inspector`}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        <div
-          id="workspace-inspector-panel"
-          className="inspector-scroll"
-          role="tabpanel"
-          aria-labelledby={`workspace-tab-${activeTab}`}
-        >
-          {children}
-        </div>
+        <div className="panel-body">{children}</div>
       </aside>
     </>
   );

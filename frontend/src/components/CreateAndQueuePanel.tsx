@@ -3,10 +3,7 @@ import {
   AlertTriangle,
   BookmarkPlus,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
-  Dices,
   Download,
   Edit3,
   FolderUp,
@@ -30,7 +27,11 @@ import {
   sanitizeGenerationParams,
   validateGenerationPresetForModel,
 } from "../generation/presets";
+import { formatAssetTitle } from "../utils/assetTitle";
 import { MultiviewSetupPanel, type StagedMvFiles } from "./MultiviewSetupPanel";
+import { DisclosureSection } from "./ui/DisclosureSection";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { StudioToggle } from "./ui/StudioToggle";
 import {
   type AlphaMode,
   type AutoPostprocessConfig,
@@ -67,6 +68,7 @@ interface Props {
   onPresetsChanged: () => Promise<void>;
   onSetDefaultGenPreset: (presetId: string | null) => Promise<void>;
   onSelectJob: (jobId: string) => void;
+  onOpenCompute?: () => void;
   onRefresh: () => Promise<void>;
   onError: (msg: string) => void;
 }
@@ -95,6 +97,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   onPresetsChanged,
   onSetDefaultGenPreset,
   onSelectJob,
+  onOpenCompute,
   onRefresh,
   onError,
 }) => {
@@ -102,7 +105,6 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const importPresetRef = useRef<HTMLInputElement | null>(null);
   const [bgMode, setBgMode] = useState<BgMode>("auto");
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [cutoutViewMode, setCutoutViewMode] = useState<"cutout" | "source" | "split">("split");
   const [uploading, setUploading] = useState(false);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
@@ -468,7 +470,8 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
         {/* Reference Upload & Cutout Mode */}
         <section className="drawer-section">
           <div className="section-heading">Reference Input</div>
-          <div
+          <button
+            type="button"
             className="dropzone"
             onClick={() => fileInputRef.current?.click()}
             onDragOver={(e) => e.preventDefault()}
@@ -477,18 +480,10 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               void handleFiles(e.dataTransfer.files);
             }}
           >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              multiple
-              hidden
-              onChange={(e) => void handleFiles(e.target.files)}
-            />
             {uploading ? (
-              <Loader2 size={18} className="spin" />
+              <Loader2 size={18} className="spin" aria-hidden="true" />
             ) : (
-              <ImagePlus size={18} className="muted-icon" />
+              <ImagePlus size={18} className="muted-icon" aria-hidden="true" />
             )}
             <div className="dropzone-title">
               {uploading
@@ -497,13 +492,25 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 ? mvFiles.front
                   ? `Front: ${mvFiles.front.name}`
                   : "Select Front view (then optional Left/Back/Right)"
-                : "Drop image(s) or click to upload"}
+                : "Drop reference image or browse"}
             </div>
-            <div className="muted-xs">Local CPU BiRefNet ($0 GPU). Transparent PNGs preserved.</div>
-          </div>
+            <div className="muted-xs">Local CPU cutout · transparent PNGs preserved</div>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            multiple
+            hidden
+            aria-label="Upload reference images"
+            onChange={(e) => void handleFiles(e.target.files)}
+          />
 
           {model !== "pixal3d_multiview" && (
-            <div className="batch-import-controls">
+            <DisclosureSection
+              title="Batch & Automation"
+              summary={autoApproveBatch || autoExportKeys.length > 0 ? "Active" : "Optional"}
+            >
               <input
                 ref={folderInputRef}
                 type="file"
@@ -511,16 +518,18 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 webkitdirectory=""
                 multiple
                 hidden
+                aria-label="Import reference folder"
                 onChange={(e) => void handleFiles(e.target.files)}
               />
               <div className="batch-btn-row">
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
+                  className="btn btn-secondary btn-xs"
                   disabled={uploading}
                   onClick={() => folderInputRef.current?.click()}
                 >
-                  <FolderUp size={12} /> Import Folder
+                  <FolderUp size={13} aria-hidden="true" />
+                  <span>Import Folder</span>
                 </button>
                 {collections.length > 0 && (
                   <select
@@ -539,33 +548,30 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 )}
               </div>
 
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={autoApproveBatch}
-                  onChange={(e) => setAutoApproveBatch(e.target.checked)}
-                />
-                <span>Auto-queue after CPU cutout (overlaps with GPU)</span>
-              </label>
+              <StudioToggle
+                label="Auto-queue after cutout"
+                checked={autoApproveBatch}
+                onChange={setAutoApproveBatch}
+                title="Automatically queue jobs after local CPU background removal"
+              />
 
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={autoRefineHardSurface}
-                  onChange={(e) => setAutoRefineHardSurface(e.target.checked)}
-                />
-                <span>Auto hard-surface local refine on completion</span>
-              </label>
+              <StudioToggle
+                label="Auto hard-surface refine"
+                checked={autoRefineHardSurface}
+                onChange={setAutoRefineHardSurface}
+                title="Run local planar cleanup when 3D generation completes"
+              />
 
               {exportPresets.length > 0 && (
                 <div className="auto-export-chips">
-                  <span className="muted-xs">Auto-export:</span>
+                  <span className="muted-xs">Auto-export</span>
                   {exportPresets.map((ep) => {
                     const active = autoExportKeys.includes(ep.key);
                     return (
                       <button
                         key={ep.key}
                         type="button"
+                        aria-pressed={active}
                         className={`chip-xs ${active ? "is-active" : ""}`}
                         onClick={() =>
                           setAutoExportKeys((prev) =>
@@ -579,7 +585,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                   })}
                 </div>
               )}
-            </div>
+            </DisclosureSection>
           )}
 
           {model === "pixal3d_multiview" && (
@@ -596,29 +602,26 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
 
           <div className="inline-field-row">
             <span className="muted-xs">Background</span>
-            <div className="seg-group">
-              {(["auto", "force", "skip"] as BgMode[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className={`seg-btn ${
-                    (activeReviewJob ? activeReviewJob.bg_mode : bgMode) === m ? "active" : ""
-                  }`}
-                  onClick={() => {
-                    if (
-                      activeReviewJob &&
-                      ["AWAITING_CUTOUT_APPROVAL", "FAILED"].includes(activeReviewJob.status)
-                    ) {
-                      void handleReprocessCutout(activeReviewJob, m);
-                    } else {
-                      setBgMode(m);
-                    }
-                  }}
-                >
-                  {m === "auto" ? "Auto" : m === "force" ? "BiRefNet" : "Skip"}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<BgMode>
+              compact
+              ariaLabel="Background removal mode"
+              value={activeReviewJob ? activeReviewJob.bg_mode : bgMode}
+              onChange={(m) => {
+                if (
+                  activeReviewJob &&
+                  ["AWAITING_CUTOUT_APPROVAL", "FAILED"].includes(activeReviewJob.status)
+                ) {
+                  void handleReprocessCutout(activeReviewJob, m);
+                } else {
+                  setBgMode(m);
+                }
+              }}
+              options={[
+                { value: "auto", label: "Auto" },
+                { value: "force", label: "BiRefNet" },
+                { value: "skip", label: "Skip" },
+              ]}
+            />
           </div>
         </section>
 
@@ -716,7 +719,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
 
         {/* Model & Geometry Profile */}
         <section className="drawer-section">
-          <div className="section-heading">Model &amp; Geometry Profile</div>
+          <div className="section-heading">Model &amp; Profile</div>
           <div className="model-switch model-switch-3">
             <button
               type="button"
@@ -731,8 +734,8 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               className={`model-opt ${model === "pixal3d_multiview" ? "selected" : ""}`}
               onClick={() => setModel("pixal3d_multiview")}
             >
-              <strong>Pixal3D Multi</strong>
-              <span>1–4 camera views</span>
+              <strong>Pixal3D Multi-View</strong>
+              <span>2–4 views</span>
             </button>
             <button
               type="button"
@@ -746,46 +749,38 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
 
           <div className="inline-field-row">
             <span className="muted-xs">Surface Profile</span>
-            <div className="seg-group">
-              {(
-                [
-                  ["default", "Default"],
-                  ["hard_surface", "Hard Surface"],
-                  ["organic", "Organic"],
-                ] as Array<[GeometryProfile, string]>
-              ).map(([prof, label]) => (
-                <button
-                  key={prof}
-                  type="button"
-                  className={`seg-btn ${(params.geometry_profile ?? "default") === prof ? "active" : ""}`}
-                  onClick={() => setParams({ ...params, geometry_profile: prof })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<GeometryProfile>
+              compact
+              ariaLabel="Surface profile"
+              value={(params.geometry_profile ?? "default") as GeometryProfile}
+              onChange={(prof) => setParams({ ...params, geometry_profile: prof })}
+              options={[
+                { value: "default", label: "Balanced" },
+                { value: "hard_surface", label: "Hard Surface" },
+                { value: "organic", label: "Organic" },
+              ]}
+            />
           </div>
+
+          {runtime.status === "DISCONNECTED" && (
+            <div className="offline-queue-notice">
+              <span>GPU offline — queued jobs wait until Compute is connected.</span>
+              {onOpenCompute && (
+                <button type="button" className="link-inline-btn" onClick={onOpenCompute}>
+                  Open Compute
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Collapsible Advanced Settings */}
         <section className="drawer-section">
-          <button
-            type="button"
-            className="drawer-toggle"
-            onClick={() => setShowAdvanced((s) => !s)}
+          <DisclosureSection
+            title="Generation Parameters"
+            summary={`${activePreset ? activePreset.name : "Custom"}${isModified ? " · Modified" : ""}`}
+            defaultOpen={false}
           >
-            <span className="row-gap">
-              {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <SlidersHorizontal size={13} />
-              <span>Advanced Settings</span>
-            </span>
-            <span className={`mono-xs ${isModified ? "text-warn" : "muted-text"}`}>
-              {activePreset ? activePreset.name : "Custom"}
-              {isModified ? " · Modified" : ""}
-            </span>
-          </button>
-
-          {showAdvanced && (
             <div className="advanced-drawer">
               {/* Compact Generation Preset Selector (Separate from LookDev) */}
               <div className="gen-preset-box">
@@ -1009,7 +1004,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 </label>
 
                 <label>
-                  <span>Token Budget</span>
+                  <span>Mesh Detail Budget</span>
                   <input
                     type="number"
                     className="input-sm"
@@ -1035,7 +1030,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 </label>
               </div>
 
-              <div className="token-presets-row" aria-label="Token Budget Presets">
+              <div className="token-presets-row" aria-label="Mesh Detail Budget Presets">
                 {TOKEN_PRESETS.map((tok) => (
                   <button
                     key={tok}
@@ -1048,26 +1043,22 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 ))}
               </div>
 
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={params.strict_resolution}
-                  onChange={(e) => setParams({ ...params, strict_resolution: e.target.checked })}
-                />
-                <span>Strict resolution (fail instead of stepping down)</span>
-              </label>
+              <StudioToggle
+                label="Strict resolution (no step-down)"
+                checked={params.strict_resolution}
+                onChange={(v) => setParams({ ...params, strict_resolution: v })}
+              />
 
               <div className="inline-field-row">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={params.preserve_alpha}
-                    onChange={(e) => setParams({ ...params, preserve_alpha: e.target.checked })}
-                  />
-                  <span>Preserve Alpha</span>
-                </label>
+                <StudioToggle
+                  compact
+                  label="Preserve Alpha"
+                  checked={params.preserve_alpha}
+                  onChange={(v) => setParams({ ...params, preserve_alpha: v })}
+                />
                 <select
                   className="select-xs"
+                  aria-label="Alpha transparency mode"
                   disabled={!params.preserve_alpha}
                   value={params.alpha_mode}
                   onChange={(e) => setParams({ ...params, alpha_mode: e.target.value as AlphaMode })}
@@ -1081,11 +1072,12 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
 
               <div className="form-grid-2">
                 <label>
-                  <span>Structure Steps / CFG</span>
+                  <span>Structure Steps / Guidance</span>
                   <div className="split-inputs">
                     <input
                       type="number"
                       className="input-sm"
+                      aria-label="Structure steps"
                       min={4}
                       max={50}
                       value={params.structure_steps}
@@ -1096,6 +1088,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                     <input
                       type="number"
                       className="input-sm"
+                      aria-label="Structure guidance scale"
                       step={0.5}
                       value={params.structure_cfg}
                       onChange={(e) =>
@@ -1106,11 +1099,12 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 </label>
 
                 <label>
-                  <span>512 Shape Steps / CFG</span>
+                  <span>512 Shape Steps / Guidance</span>
                   <div className="split-inputs">
                     <input
                       type="number"
                       className="input-sm"
+                      aria-label="512 shape steps"
                       min={4}
                       max={50}
                       value={params.shape_512_steps}
@@ -1121,6 +1115,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                     <input
                       type="number"
                       className="input-sm"
+                      aria-label="512 shape guidance scale"
                       step={0.5}
                       value={params.shape_512_cfg}
                       onChange={(e) =>
@@ -1131,11 +1126,12 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 </label>
 
                 <label>
-                  <span>HR Shape Steps / CFG</span>
+                  <span>Hi-Res Steps / Guidance</span>
                   <div className="split-inputs">
                     <input
                       type="number"
                       className="input-sm"
+                      aria-label="High-res shape steps"
                       min={4}
                       max={50}
                       value={params.shape_hr_steps}
@@ -1146,6 +1142,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                     <input
                       type="number"
                       className="input-sm"
+                      aria-label="High-res shape guidance scale"
                       step={0.5}
                       value={params.shape_hr_cfg}
                       onChange={(e) =>
@@ -1156,7 +1153,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 </label>
 
                 <label>
-                  <span>Texture Steps / CFG</span>
+                  <span>Texture Steps / Guidance</span>
                   <div className="split-inputs">
                     <input
                       type="number"
@@ -1210,19 +1207,17 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               </div>
 
               <div className="seed-row">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={randomSeed}
-                    onChange={(e) => setRandomSeed(e.target.checked)}
-                  />
-                  <Dices size={13} />
-                  <span>Random Seed</span>
-                </label>
+                <StudioToggle
+                  compact
+                  label="Random Seed"
+                  checked={randomSeed}
+                  onChange={setRandomSeed}
+                />
                 {!randomSeed && (
                   <input
                     type="number"
                     className="input-sm"
+                    aria-label="Generation seed"
                     value={params.seed}
                     onChange={(e) => setParams({ ...params, seed: Number(e.target.value) })}
                   />
@@ -1230,22 +1225,18 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               </div>
 
               <div className="row-between">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={params.bake_normal_map}
-                    onChange={(e) => setParams({ ...params, bake_normal_map: e.target.checked })}
-                  />
-                  <span>Normal Map</span>
-                </label>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={params.bake_ao_map}
-                    onChange={(e) => setParams({ ...params, bake_ao_map: e.target.checked })}
-                  />
-                  <span>AO Map</span>
-                </label>
+                <StudioToggle
+                  compact
+                  label="Normal Map"
+                  checked={params.bake_normal_map}
+                  onChange={(v) => setParams({ ...params, bake_normal_map: v })}
+                />
+                <StudioToggle
+                  compact
+                  label="AO Map"
+                  checked={params.bake_ao_map}
+                  onChange={(v) => setParams({ ...params, bake_ao_map: v })}
+                />
               </div>
 
               <div className="form-grid-2">
@@ -1302,14 +1293,11 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 </label>
               </div>
 
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={params.cache_intermediates ?? true}
-                  onChange={(e) => setParams({ ...params, cache_intermediates: e.target.checked })}
-                />
-                <span>Cache intermediate geometry/materials for zero-inference re-baking</span>
-              </label>
+              <StudioToggle
+                label="Cache stage checkpoints for re-baking"
+                checked={params.cache_intermediates ?? true}
+                onChange={(v) => setParams({ ...params, cache_intermediates: v })}
+              />
 
               {isModified && activePreset && (
                 <button
@@ -1317,11 +1305,12 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                   className="btn btn-ghost btn-xs"
                   onClick={() => onSelectGenPreset(activePreset)}
                 >
-                  <RotateCcw size={12} /> Revert to {activePreset.name}
+                  <RotateCcw size={12} aria-hidden="true" />
+                  <span>Revert to {activePreset.name}</span>
                 </button>
               )}
             </div>
-          )}
+          </DisclosureSection>
         </section>
 
         {/* FIFO Queue */}
@@ -1355,44 +1344,45 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 const canOverride = ["AWAITING_CUTOUT_APPROVAL", "QUEUED"].includes(j.status);
                 return (
                   <div key={j.id} className="queue-item-wrap">
-                    <div
-                      className={`flat-row ${activeReviewJob?.id === j.id ? "selected" : ""}`}
-                      onClick={() => onSelectJob(j.id)}
-                    >
-                      <img
-                        src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}`}
-                        alt={j.source_filename}
-                        className="row-thumb checkerboard"
-                      />
-                      <div className="row-meta">
-                        <div className="row-title">
-                          {j.source_filename}
-                          {j.assigned_worker_id && (
-                            <span className="worker-tag-xs">
-                              {j.assigned_worker_id.replace("worker-", "W")}
-                            </span>
-                          )}
-                          {cpStages.length > 0 && (
-                            <span className="cp-tag-xs" title={`Synced checkpoints: ${cpStages.join(", ")}`}>
-                              CP:{cpStages.length}
-                            </span>
-                          )}
+                    <div className={`flat-row ${activeReviewJob?.id === j.id ? "selected" : ""}`}>
+                      <button
+                        type="button"
+                        className="flat-row-trigger"
+                        onClick={() => onSelectJob(j.id)}
+                      >
+                        <img
+                          src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}`}
+                          alt={formatAssetTitle(j)}
+                          className="row-thumb checkerboard"
+                        />
+                        <div className="row-meta">
+                          <div className="row-title">
+                            <span>{formatAssetTitle(j)}</span>
+                            {j.assigned_worker_id && (
+                              <span className="worker-tag-xs">
+                                {j.assigned_worker_id.replace("worker-", "W")}
+                              </span>
+                            )}
+                            {cpStages.length > 0 && (
+                              <span className="cp-tag-xs" title={`Synced checkpoints: ${cpStages.join(", ")}`}>
+                                CP {cpStages.length}
+                              </span>
+                            )}
+                          </div>
+                          <div className="muted-xs">
+                            {j.model === "pixal3d_multiview" ? "Pixal3D Multi-View" : j.model === "trellis2" ? "TRELLIS.2" : "Pixal3D"} · {j.stage}
+                          </div>
                         </div>
-                        <div className="muted-xs">
-                          {j.model.toUpperCase()} · {j.stage}
-                        </div>
-                      </div>
+                      </button>
                       {canOverride && (
                         <button
                           type="button"
                           className="icon-btn-xs"
                           title="Per-job overrides"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedOverrideJobId(isOverrideOpen ? null : j.id);
-                          }}
+                          aria-label={`Overrides for ${formatAssetTitle(j)}`}
+                          onClick={() => setExpandedOverrideJobId(isOverrideOpen ? null : j.id)}
                         >
-                          <SlidersHorizontal size={12} />
+                          <SlidersHorizontal size={13} aria-hidden="true" />
                         </button>
                       )}
                       {["AWAITING_CUTOUT_APPROVAL", "QUEUED", "PREPARING_MODELS", "RUNNING"].includes(
@@ -1402,12 +1392,10 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                           type="button"
                           className="icon-btn-xs"
                           title="Cancel job"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleCancel(j.id);
-                          }}
+                          aria-label={`Cancel ${formatAssetTitle(j)}`}
+                          onClick={() => void handleCancel(j.id)}
                         >
-                          <XCircle size={14} />
+                          <XCircle size={14} aria-hidden="true" />
                         </button>
                       )}
                     </div>

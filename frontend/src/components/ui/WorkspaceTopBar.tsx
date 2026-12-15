@@ -1,52 +1,71 @@
-import React from "react";
-import {
-  Box,
-  Cpu,
-  Download,
-  FolderKanban,
-  Loader2,
-  PanelRightClose,
-  PanelRightOpen,
-  PlusCircle,
-  Settings,
-  SlidersHorizontal,
-} from "lucide-react";
-import type { InspectorTab, JobRecord, RuntimeState } from "../../types";
+import React, { useEffect, useRef, useState } from "react";
+import { HelpCircle, Terminal } from "lucide-react";
+import type { JobRecord, RuntimeState } from "../../types";
+import { formatAssetTitle } from "../../utils/assetTitle";
+
+export type TopNavId = "create" | "refine" | "library" | "export" | "compute" | "settings";
 
 interface Props {
-  activeTab: InspectorTab;
-  inspectorOpen: boolean;
+  leftCreateOpen: boolean;
+  rightRefineOpen: boolean;
+  activeWorkspace: "stage" | "library" | "compute" | "settings";
+  exportOpen: boolean;
+  consoleOpen: boolean;
   selectedJob: JobRecord | null;
   activeRunningJob: JobRecord | null;
   activeVariant: string;
   runtime: RuntimeState;
   activeWorkersCount: number;
-  onSelectTab: (tab: InspectorTab) => void;
-  onToggleInspector: () => void;
+  onSelectNav: (nav: TopNavId) => void;
+  onToggleConsole: () => void;
   onSelectVariant: (variant: string) => void;
 }
 
-const NAV_ITEMS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
-  { id: "create", label: "Create", icon: <PlusCircle size={15} aria-hidden="true" /> },
-  { id: "library", label: "Library", icon: <FolderKanban size={15} aria-hidden="true" /> },
-  { id: "refine", label: "Refine", icon: <SlidersHorizontal size={15} aria-hidden="true" /> },
-  { id: "export", label: "Export", icon: <Download size={15} aria-hidden="true" /> },
-  { id: "compute", label: "Compute", icon: <Cpu size={15} aria-hidden="true" /> },
-  { id: "settings", label: "Settings", icon: <Settings size={15} aria-hidden="true" /> },
+const NAV_ITEMS: Array<{ id: TopNavId; label: string; shortcut: string }> = [
+  { id: "create", label: "Create", shortcut: "1" },
+  { id: "refine", label: "Refine", shortcut: "2" },
+  { id: "library", label: "Library", shortcut: "3" },
+  { id: "export", label: "Export", shortcut: "4" },
+  { id: "compute", label: "Compute", shortcut: "5" },
+  { id: "settings", label: "Settings", shortcut: "6" },
 ];
 
 export const WorkspaceTopBar: React.FC<Props> = ({
-  activeTab,
-  inspectorOpen,
+  leftCreateOpen,
+  rightRefineOpen,
+  activeWorkspace,
+  exportOpen,
+  consoleOpen,
   selectedJob,
   activeRunningJob,
   activeVariant,
   runtime,
   activeWorkersCount,
-  onSelectTab,
-  onToggleInspector,
+  onSelectNav,
+  onToggleConsole,
   onSelectVariant,
 }) => {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!helpOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (helpRef.current && !helpRef.current.contains(e.target as Node)) {
+        setHelpOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHelpOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [helpOpen]);
+
   const isTransitioning =
     runtime.status === "ALLOCATING" ||
     runtime.status === "BOOTSTRAPPING" ||
@@ -70,13 +89,13 @@ export const WorkspaceTopBar: React.FC<Props> = ({
       : runtime.status === "ACTIVE_BUSY"
       ? `${runtime.gpu_type} running`
       : isTransitioning
-      ? "Connecting…"
+      ? "Connecting"
       : runtime.status === "FAILED"
       ? "GPU error"
-      : "GPU offline";
+      : "Offline";
 
   const derivativeEntries = selectedJob ? Object.entries(selectedJob.derivatives || {}) : [];
-  const assetName = selectedJob ? (selectedJob.display_name || "").trim() || selectedJob.source_filename : null;
+  const assetName = selectedJob ? formatAssetTitle(selectedJob) : null;
 
   let runningPct: number | null = null;
   if (activeRunningJob) {
@@ -95,6 +114,14 @@ export const WorkspaceTopBar: React.FC<Props> = ({
     }
   }
 
+  const isNavActive = (id: TopNavId): boolean => {
+    if (exportOpen) return id === "export";
+    if (activeWorkspace !== "stage") return activeWorkspace === id;
+    if (id === "create") return leftCreateOpen;
+    if (id === "refine") return rightRefineOpen;
+    return false;
+  };
+
   const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
     let targetIdx: number | null = null;
     if (e.key === "ArrowRight") targetIdx = (idx + 1) % NAV_ITEMS.length;
@@ -104,8 +131,8 @@ export const WorkspaceTopBar: React.FC<Props> = ({
     if (targetIdx !== null) {
       e.preventDefault();
       const target = NAV_ITEMS[targetIdx];
-      onSelectTab(target.id);
-      document.getElementById(`workspace-tab-${target.id}`)?.focus();
+      onSelectNav(target.id);
+      document.getElementById(`workspace-nav-${target.id}`)?.focus();
     }
   };
 
@@ -113,31 +140,28 @@ export const WorkspaceTopBar: React.FC<Props> = ({
     <header className="studio-topbar" role="banner">
       <div className="topbar-left">
         <div className="topbar-brand">
-          <span className="brand-mark" aria-hidden="true">
-            <Box size={15} strokeWidth={2} />
-          </span>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1" y="1" width="14" height="14" stroke="#73C7B2" strokeWidth="1.5" />
+            <rect x="5" y="5" width="6" height="6" fill="#73C7B2" />
+          </svg>
           <h1 className="brand-name">OpenMesh Studio</h1>
         </div>
 
         {assetName && (
-          <div className="topbar-asset-context">
-            <span className="topbar-sep" aria-hidden="true">
-              /
-            </span>
-            <span className="asset-crumb" title={assetName}>
-              {assetName}
-            </span>
-            {selectedJob?.status === "COMPLETED" && derivativeEntries.length > 0 && (
+          <div className="topbar-crumb" title={assetName}>
+            <span className="crumb-sep" aria-hidden="true">/</span>
+            <span className="asset-crumb">{assetName}</span>
+            {derivativeEntries.length > 0 && (
               <select
-                className="topbar-variant-select"
+                className="select-inline"
                 aria-label="Active mesh variant"
                 value={activeVariant}
                 onChange={(e) => onSelectVariant(e.target.value)}
               >
                 <option value="master">Master</option>
-                {derivativeEntries.map(([key, info]) => (
-                  <option key={key} value={key}>
-                    {info.label || key}
+                {derivativeEntries.map(([k]) => (
+                  <option key={k} value={k}>
+                    {k}
                   </option>
                 ))}
               </select>
@@ -146,26 +170,21 @@ export const WorkspaceTopBar: React.FC<Props> = ({
         )}
       </div>
 
-      <nav className="topbar-nav" role="tablist" aria-label="Workspace sections">
+      <nav className="topbar-nav" aria-label="Workspace panels and views">
         {NAV_ITEMS.map((item, idx) => {
-          const isCurrent = inspectorOpen && activeTab === item.id;
+          const active = isNavActive(item.id);
           return (
             <button
               key={item.id}
-              id={`workspace-tab-${item.id}`}
+              id={`workspace-nav-${item.id}`}
               type="button"
-              role="tab"
-              aria-selected={isCurrent}
-              aria-controls="workspace-inspector-panel"
-              className={`topbar-nav-btn ${isCurrent ? "is-active" : ""}`}
-              onClick={() => onSelectTab(item.id)}
+              aria-pressed={active}
+              className={`topbar-nav-btn ${active ? "is-active" : ""}`}
+              onClick={() => onSelectNav(item.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              title={`${item.label} (${item.shortcut})`}
             >
-              {item.icon}
               <span>{item.label}</span>
-              {item.id === "compute" && (
-                <span className={`topbar-status-dot ${statusTone}`} aria-hidden="true" />
-              )}
             </button>
           );
         })}
@@ -174,49 +193,65 @@ export const WorkspaceTopBar: React.FC<Props> = ({
       <div className="topbar-right">
         <button
           type="button"
-          className="topbar-compute-chip"
-          onClick={() => onSelectTab("compute")}
-          aria-label={`Compute status: ${gpuSummary}`}
-          title="Open Compute & Queue Diagnostics"
+          className={`topbar-compute-chip ${statusTone}`}
+          onClick={() => onSelectNav("compute")}
+          title={runtime.status_detail || "Open Compute workspace (5)"}
         >
-          {isTransitioning ? (
-            <Loader2 size={13} className="spin" aria-hidden="true" />
-          ) : (
-            <span className={`topbar-status-dot ${statusTone}`} aria-hidden="true" />
-          )}
+          <span className={`topbar-dot ${statusTone}`} aria-hidden="true" />
           <span className="topbar-compute-label">{gpuSummary}</span>
         </button>
 
         <button
           type="button"
-          className="topbar-inspector-toggle"
-          onClick={onToggleInspector}
-          aria-expanded={inspectorOpen}
-          aria-label={inspectorOpen ? "Collapse inspector" : "Expand inspector"}
-          title={inspectorOpen ? "Collapse right inspector" : "Expand right inspector"}
+          className={`topbar-action-btn ${consoleOpen ? "is-active" : ""}`}
+          onClick={onToggleConsole}
+          aria-expanded={consoleOpen}
+          aria-controls="diagnostics-console"
+          title="Toggle Diagnostics Console (`)"
         >
-          {inspectorOpen ? (
-            <PanelRightClose size={16} aria-hidden="true" />
-          ) : (
-            <PanelRightOpen size={16} aria-hidden="true" />
-          )}
+          <Terminal size={15} aria-hidden="true" />
+          <span className="desktop-only-label">Console</span>
         </button>
+
+        <div className="help-anchor" ref={helpRef}>
+          <button
+            type="button"
+            className="om-icon-btn"
+            aria-haspopup="dialog"
+            aria-expanded={helpOpen}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            onClick={() => setHelpOpen((v) => !v)}
+          >
+            <HelpCircle size={15} aria-hidden="true" />
+          </button>
+          {helpOpen && (
+            <div className="shortcuts-popover" role="dialog" aria-label="Keyboard shortcuts">
+              <div className="shortcuts-title">Studio Shortcuts</div>
+              <div className="shortcut-row"><span>Toggle Create / Refine</span><kbd>1</kbd> <kbd>2</kbd></div>
+              <div className="shortcut-row"><span>Library / Export / Compute / Settings</span><kbd>3</kbd>–<kbd>6</kbd></div>
+              <div className="shortcut-row"><span>Toggle Diagnostics Console</span><kbd>`</kbd></div>
+              <div className="shortcut-row"><span>Move / Rotate / Scale Gizmo</span><kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd></div>
+              <div className="shortcut-row"><span>Turntable / Reset View</span><kbd>Space</kbd> <kbd>F</kbd></div>
+              <div className="shortcut-row"><span>Undo / Redo (Refine)</span><kbd>Ctrl+Z</kbd></div>
+            </div>
+          )}
+        </div>
       </div>
 
       {activeRunningJob && (
         <div
           className="topbar-progress-track"
           role="progressbar"
-          aria-label={activeRunningJob.stage}
-          aria-valuenow={runningPct !== null ? Math.round(runningPct) : undefined}
+          aria-label="Active job progress"
           aria-valuemin={0}
           aria-valuemax={100}
+          aria-valuenow={runningPct !== null ? Math.round(runningPct) : undefined}
         >
-          {runningPct !== null ? (
-            <div className="topbar-progress-fill" style={{ width: `${Math.round(runningPct)}%` }} />
-          ) : (
-            <div className="topbar-progress-indeterminate" />
-          )}
+          <div
+            className={runningPct !== null ? "topbar-progress-fill" : "topbar-progress-indeterminate"}
+            style={runningPct !== null ? { transform: `scaleX(${Math.max(0.04, runningPct / 100)})` } : undefined}
+          />
         </div>
       )}
     </header>

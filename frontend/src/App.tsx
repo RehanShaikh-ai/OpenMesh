@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
 import { studioApi } from "./api";
 import { AssetLibraryDrawer } from "./components/AssetLibraryDrawer";
 import { ComputePanel } from "./components/ComputePanel";
@@ -9,8 +8,13 @@ import { RefinePanel } from "./components/RefinePanel";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { SetupWizardModal } from "./components/SetupWizardModal";
 import { DEFAULT_TRANSFORM_CONFIG } from "./components/TransformPanel";
+import { DiagnosticsConsole } from "./components/ui/DiagnosticsConsole";
+import { ExportDialog } from "./components/ui/ExportDialog";
+import { LeftWorkbench } from "./components/ui/LeftWorkbench";
+import { NotificationStack, type StudioNotice } from "./components/ui/NotificationStack";
 import { RightInspector } from "./components/ui/RightInspector";
-import { WorkspaceTopBar } from "./components/ui/WorkspaceTopBar";
+import { WorkspaceOverlay } from "./components/ui/WorkspaceOverlay";
+import { WorkspaceTopBar, type TopNavId } from "./components/ui/WorkspaceTopBar";
 import { Viewport3D } from "./components/Viewport3D";
 import {
   BUILTIN_GENERATION_PRESETS,
@@ -37,7 +41,6 @@ import {
   type BootstrapPayload,
   type GenerationParams,
   type GenerationPresetRecord,
-  type InspectorTab,
   type JobRecord,
   type ModelId,
   type RefineSubTab,
@@ -45,19 +48,32 @@ import {
   type TransformGizmoMode,
 } from "./types";
 
-const INSPECTOR_WIDTH_STORAGE_KEY = "openmesh.inspectorWidth";
-const DEFAULT_INSPECTOR_WIDTH = 376;
+const LEFT_WIDTH_KEY = "openmesh.leftWorkbenchWidth";
+const RIGHT_WIDTH_KEY = "openmesh.rightInspectorWidth";
+const CONSOLE_HEIGHT_KEY = "openmesh.consoleHeight";
 
-function loadStoredInspectorWidth(): number {
+const DEFAULT_LEFT_WIDTH = 352;
+const DEFAULT_RIGHT_WIDTH = 384;
+const DEFAULT_CONSOLE_HEIGHT = 240;
+
+function loadStoredNum(key: string, fallback: number, min: number, max: number): number {
   try {
-    const raw = window.localStorage.getItem(INSPECTOR_WIDTH_STORAGE_KEY);
-    if (!raw) return DEFAULT_INSPECTOR_WIDTH;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
     const parsed = Number(raw);
-    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 540) return parsed;
+    if (Number.isFinite(parsed) && parsed >= min && parsed <= max) return parsed;
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_INSPECTOR_WIDTH;
+  return fallback;
+}
+
+function storeNum(key: string, val: number): void {
+  try {
+    window.localStorage.setItem(key, String(val));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function cloneTransform(t: TransformConfig): TransformConfig {
@@ -69,14 +85,7 @@ function cloneTransform(t: TransformConfig): TransformConfig {
   };
 }
 
-const TAB_META: Record<InspectorTab, { title: string; subtitle: string }> = {
-  create: { title: "Create", subtitle: "Upload references and queue 3D jobs" },
-  library: { title: "Library", subtitle: "Browse assets, collections, and versions" },
-  refine: { title: "Refine", subtitle: "Appearance, orientation, and mesh cleanup" },
-  export: { title: "Export", subtitle: "Download master and optimized GLB variants" },
-  compute: { title: "Compute", subtitle: "GPU pool, usage guardrails, and telemetry" },
-  settings: { title: "Settings", subtitle: "Accounts, local cache, and storage health" },
-};
+export type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 export const App: React.FC = () => {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -84,13 +93,29 @@ export const App: React.FC = () => {
   const [activeVariant, setActiveVariant] = useState<string>("master");
   const [setupOpen, setSetupOpen] = useState(false);
 
-  // Unified Direction A Inspector State
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("create");
+  // Multi-Zone Spatial Architecture State
+  const [leftCreateOpen, setLeftCreateOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth > 1180 : true
+  );
+  const [rightRefineOpen, setRightRefineOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth > 960 : true
+  );
+  const [leftWidth, setLeftWidth] = useState<number>(() =>
+    loadStoredNum(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, 300, 480)
+  );
+  const [rightWidth, setRightWidth] = useState<number>(() =>
+    loadStoredNum(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH, 320, 520)
+  );
+  const [activeWorkspace, setActiveWorkspace] = useState<"stage" | "library" | "compute" | "settings">("stage");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [consoleHeight, setConsoleHeight] = useState<number>(() =>
+    loadStoredNum(CONSOLE_HEIGHT_KEY, DEFAULT_CONSOLE_HEIGHT, 160, 480)
+  );
   const [refineSubTab, setRefineSubTab] = useState<RefineSubTab>("appearance");
-  const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
-  const [inspectorWidth, setInspectorWidth] = useState<number>(() => loadStoredInspectorWidth());
 
-  const [toastError, setToastError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<StudioNotice[]>([]);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [didInitialBootstrap, setDidInitialBootstrap] = useState(false);
 
   // Look Development State + Undo/Redo + Surface Picking
@@ -128,19 +153,44 @@ export const App: React.FC = () => {
   const hydratingJobLookRef = useRef<boolean>(false);
   const hydratingJobTransformRef = useRef<boolean>(false);
 
-  const handleInspectorWidthChange = useCallback((next: number) => {
-    const clamped = Math.max(300, Math.min(540, Math.round(next)));
-    setInspectorWidth(clamped);
-    try {
-      window.localStorage.setItem(INSPECTOR_WIDTH_STORAGE_KEY, String(clamped));
-    } catch {
-      // ignore
-    }
+  const pushNotice = useCallback(
+    (message: string, tone: StudioNotice["tone"] = "error", actionLabel?: string, onAction?: () => void) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setNotices((prev) => [...prev.slice(-2), { id, tone, message, actionLabel, onAction }]);
+      if (tone === "info") {
+        window.setTimeout(() => {
+          setNotices((prev) => prev.filter((n) => n.id !== id));
+        }, 4000);
+      }
+    },
+    []
+  );
+
+  const setToastError = useCallback(
+    (msg: string | null) => {
+      if (!msg) return;
+      pushNotice(msg, "error");
+    },
+    [pushNotice]
+  );
+
+  const handleLeftWidthChange = useCallback((next: number) => {
+    const clamped = Math.max(300, Math.min(480, Math.round(next)));
+    setLeftWidth(clamped);
+    storeNum(LEFT_WIDTH_KEY, clamped);
   }, []);
 
-  const handleResetInspectorWidth = useCallback(() => {
-    handleInspectorWidthChange(DEFAULT_INSPECTOR_WIDTH);
-  }, [handleInspectorWidthChange]);
+  const handleRightWidthChange = useCallback((next: number) => {
+    const clamped = Math.max(320, Math.min(520, Math.round(next)));
+    setRightWidth(clamped);
+    storeNum(RIGHT_WIDTH_KEY, clamped);
+  }, []);
+
+  const handleConsoleHeightChange = useCallback((next: number) => {
+    const clamped = Math.max(160, Math.min(480, Math.round(next)));
+    setConsoleHeight(clamped);
+    storeNum(CONSOLE_HEIGHT_KEY, clamped);
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -160,18 +210,24 @@ export const App: React.FC = () => {
 
       if (!didInitialBootstrap) {
         setDidInitialBootstrap(true);
+        const isDesktopWide = typeof window !== "undefined" ? window.innerWidth > 1180 : true;
+        const isDesktop = typeof window !== "undefined" ? window.innerWidth > 960 : true;
         const hasCompleted = boot.jobs.some((j) => j.status === "COMPLETED");
         const hasActive = boot.jobs.some((j) =>
           ["PREPARING_MODELS", "RUNNING", "TRANSFERRING_GLB", "VALIDATING"].includes(j.status)
         );
-        if (hasActive) {
-          setInspectorTab("compute");
+        if (!boot.auth.google.authenticated || !boot.preparation.cache.birefnet_cached) {
+          setActiveWorkspace("settings");
+        } else if (hasActive) {
+          setConsoleOpen(true);
+          setLeftCreateOpen(isDesktopWide);
+          setRightRefineOpen(false);
         } else if (hasCompleted) {
-          setInspectorTab("refine");
-        } else if (!boot.auth.google.authenticated || !boot.preparation.cache.birefnet_cached) {
-          setInspectorTab("settings");
+          setRightRefineOpen(isDesktop);
+          setLeftCreateOpen(isDesktopWide);
         } else {
-          setInspectorTab("create");
+          setLeftCreateOpen(isDesktop);
+          setRightRefineOpen(false);
         }
 
         const defId = boot.settings.default_generation_preset_id || "maximum_quality";
@@ -191,7 +247,7 @@ export const App: React.FC = () => {
     } catch (e) {
       setToastError(e instanceof Error ? e.message : String(e));
     }
-  }, [didInitialBootstrap]);
+  }, [didInitialBootstrap, setToastError]);
 
   useEffect(() => {
     void refresh();
@@ -229,7 +285,7 @@ export const App: React.FC = () => {
           });
         }
       } catch {
-        // ignore malformed SSE comment
+        // ignore malformed SSE heartbeat
       }
     };
     return () => es.close();
@@ -247,7 +303,6 @@ export const App: React.FC = () => {
     ? data.jobs.find((j) => j.id === selectedJobId) || activeRunningJob || null
     : null;
 
-  // Hydrate saved LookDev & Transform states per selected job
   useEffect(() => {
     if (!selectedJob?.id) return;
     let cancelled = false;
@@ -259,6 +314,7 @@ export const App: React.FC = () => {
     setTransformRedo([]);
     setPreviewMaskSurface(null);
     setPickSurfaceActive(false);
+    setSaveStatus("idle");
 
     void studioApi
       .getJobLook(selectedJob.id)
@@ -305,7 +361,6 @@ export const App: React.FC = () => {
     };
   }, [selectedJob?.id]);
 
-  // Automatically return to master if active derivative was invalidated/removed
   useEffect(() => {
     if (!selectedJob || activeVariant === "master") return;
     if (!selectedJob.derivatives || !selectedJob.derivatives[activeVariant]) {
@@ -317,28 +372,52 @@ export const App: React.FC = () => {
     (jobId: string | undefined, nextConfig: LookConfig, nextPresetId: string | null) => {
       if (!jobId || hydratingJobLookRef.current) return;
       if (saveLookTimerRef.current !== null) window.clearTimeout(saveLookTimerRef.current);
+      setSaveStatus("saving");
       saveLookTimerRef.current = window.setTimeout(() => {
         void studioApi
           .saveJobLook(jobId, { preset_id: nextPresetId, config: nextConfig })
-          .then(() => refresh())
-          .catch(() => {});
+          .then(() => {
+            setSaveStatus("saved");
+            return refresh();
+          })
+          .catch((e) => {
+            setSaveStatus("error");
+            pushNotice(
+              e instanceof Error ? `Appearance save failed: ${e.message}` : "Appearance save failed",
+              "error",
+              "Retry Save",
+              () => persistJobLook(jobId, nextConfig, nextPresetId)
+            );
+          });
       }, 350);
     },
-    [refresh]
+    [pushNotice, refresh]
   );
 
   const persistJobTransform = useCallback(
     (jobId: string | undefined, nextConfig: TransformConfig) => {
       if (!jobId || hydratingJobTransformRef.current) return;
       if (saveTransformTimerRef.current !== null) window.clearTimeout(saveTransformTimerRef.current);
+      setSaveStatus("saving");
       saveTransformTimerRef.current = window.setTimeout(() => {
         void studioApi
           .saveJobTransform(jobId, nextConfig)
-          .then(() => refresh())
-          .catch(() => {});
+          .then(() => {
+            setSaveStatus("saved");
+            return refresh();
+          })
+          .catch((e) => {
+            setSaveStatus("error");
+            pushNotice(
+              e instanceof Error ? `Orientation save failed: ${e.message}` : "Orientation save failed",
+              "error",
+              "Retry Save",
+              () => persistJobTransform(jobId, nextConfig)
+            );
+          });
       }, 300);
     },
-    [refresh]
+    [pushNotice, refresh]
   );
 
   const activePresetName = useMemo(() => {
@@ -415,9 +494,19 @@ export const App: React.FC = () => {
     setCompareMode("off");
     setPreviewMaskSurface(null);
     if (selectedJob?.id) {
-      void studioApi.resetJobLook(selectedJob.id).then(() => refresh()).catch(() => {});
+      setSaveStatus("saving");
+      void studioApi
+        .resetJobLook(selectedJob.id)
+        .then(() => {
+          setSaveStatus("saved");
+          return refresh();
+        })
+        .catch((e) => {
+          setSaveStatus("error");
+          setToastError(e instanceof Error ? e.message : "Failed to reset appearance");
+        });
     }
-  }, [lookConfig, refresh, selectedJob?.id]);
+  }, [lookConfig, refresh, selectedJob?.id, setToastError]);
 
   const handlePickedSurface = useCallback(
     (sample: PickedSurfaceSample) => {
@@ -478,9 +567,19 @@ export const App: React.FC = () => {
     setTransformConfig(ident);
     setGizmoMode("off");
     if (selectedJob?.id) {
-      void studioApi.resetJobTransform(selectedJob.id).then(() => refresh()).catch(() => {});
+      setSaveStatus("saving");
+      void studioApi
+        .resetJobTransform(selectedJob.id)
+        .then(() => {
+          setSaveStatus("saved");
+          return refresh();
+        })
+        .catch((e) => {
+          setSaveStatus("error");
+          setToastError(e instanceof Error ? e.message : "Failed to reset orientation");
+        });
     }
-  }, [refresh, selectedJob?.id, transformConfig]);
+  }, [refresh, selectedJob?.id, setToastError, transformConfig]);
 
   const reloadCustomPresets = useCallback(async () => {
     try {
@@ -489,7 +588,7 @@ export const App: React.FC = () => {
     } catch (e) {
       setToastError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [setToastError]);
 
   const reloadCustomGenPresets = useCallback(async () => {
     try {
@@ -498,7 +597,7 @@ export const App: React.FC = () => {
     } catch (e) {
       setToastError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [setToastError]);
 
   const handleSelectGenPreset = useCallback((preset: GenerationPresetRecord) => {
     setActiveGenPresetId(preset.id);
@@ -514,7 +613,7 @@ export const App: React.FC = () => {
         setToastError(e instanceof Error ? e.message : String(e));
       }
     },
-    [refresh]
+    [refresh, setToastError]
   );
 
   const handleReuseJobSettings = useCallback((job: JobRecord) => {
@@ -526,34 +625,160 @@ export const App: React.FC = () => {
       setGenRandomSeed(false);
     }
     setActiveGenPresetId(typeof raw._preset_id === "string" ? raw._preset_id : null);
-    setInspectorTab("create");
-    setInspectorOpen(true);
+    setActiveWorkspace("stage");
+    setExportOpen(false);
+    setLeftCreateOpen(true);
   }, []);
 
-  const handleSelectTopTab = useCallback(
-    (tab: InspectorTab) => {
-      if (inspectorOpen && inspectorTab === tab) {
-        setInspectorOpen(false);
-      } else {
-        setInspectorTab(tab);
-        setInspectorOpen(true);
-      }
-    },
-    [inspectorOpen, inspectorTab]
-  );
+  const handleSelectNav = useCallback((nav: TopNavId) => {
+    const narrow = typeof window !== "undefined" && window.innerWidth <= 960;
+    if (nav === "create") {
+      setActiveWorkspace("stage");
+      setExportOpen(false);
+      setLeftCreateOpen((prev) => {
+        const next = !prev;
+        if (narrow && next) setRightRefineOpen(false);
+        return next;
+      });
+    } else if (nav === "refine") {
+      setActiveWorkspace("stage");
+      setExportOpen(false);
+      setRightRefineOpen((prev) => {
+        const next = !prev;
+        if (narrow && next) setLeftCreateOpen(false);
+        return next;
+      });
+    } else if (nav === "export") {
+      setExportOpen((v) => !v);
+    } else {
+      setExportOpen(false);
+      setActiveWorkspace((prev) => (prev === nav ? "stage" : nav));
+    }
+  }, []);
 
   const openRefineSubTab = useCallback(
     (sub: RefineSubTab) => {
-      if (inspectorOpen && inspectorTab === "refine" && refineSubTab === sub) {
-        setInspectorOpen(false);
+      setActiveWorkspace("stage");
+      setExportOpen(false);
+      if (rightRefineOpen && refineSubTab === sub) {
+        setRightRefineOpen(false);
       } else {
-        setInspectorTab("refine");
         setRefineSubTab(sub);
-        setInspectorOpen(true);
+        setRightRefineOpen(true);
       }
     },
-    [inspectorOpen, inspectorTab, refineSubTab]
+    [rightRefineOpen, refineSubTab]
   );
+
+  // Global Studio Keyboard Shortcuts (guarded against form inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (pickSurfaceActive) {
+          setPickSurfaceActive(false);
+          return;
+        }
+        if (exportOpen) {
+          setExportOpen(false);
+          return;
+        }
+        if (activeWorkspace !== "stage") {
+          setActiveWorkspace("stage");
+          return;
+        }
+      }
+
+      if (inInput) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (rightRefineOpen && refineSubTab === "appearance") {
+          e.preventDefault();
+          if (e.shiftKey) handleRedoLook();
+          else handleUndoLook();
+          return;
+        }
+        if (rightRefineOpen && refineSubTab === "transform") {
+          e.preventDefault();
+          if (e.shiftKey) handleRedoTransform();
+          else handleUndoTransform();
+          return;
+        }
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      switch (e.key) {
+        case "1":
+          e.preventDefault();
+          handleSelectNav("create");
+          break;
+        case "2":
+          e.preventDefault();
+          handleSelectNav("refine");
+          break;
+        case "3":
+          e.preventDefault();
+          handleSelectNav("library");
+          break;
+        case "4":
+          e.preventDefault();
+          handleSelectNav("export");
+          break;
+        case "5":
+          e.preventDefault();
+          handleSelectNav("compute");
+          break;
+        case "6":
+          e.preventDefault();
+          handleSelectNav("settings");
+          break;
+        case "`":
+          e.preventDefault();
+          setConsoleOpen((v) => !v);
+          break;
+        case "w":
+        case "W":
+          if (rightRefineOpen && refineSubTab === "transform") {
+            setGizmoMode((m) => (m === "translate" ? "off" : "translate"));
+          }
+          break;
+        case "e":
+        case "E":
+          if (rightRefineOpen && refineSubTab === "transform") {
+            setGizmoMode((m) => (m === "rotate" ? "off" : "rotate"));
+          }
+          break;
+        case "r":
+        case "R":
+          if (rightRefineOpen && refineSubTab === "transform") {
+            setGizmoMode((m) => (m === "scale" ? "off" : "scale"));
+          }
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeWorkspace,
+    exportOpen,
+    handleRedoLook,
+    handleRedoTransform,
+    handleSelectNav,
+    handleUndoLook,
+    handleUndoTransform,
+    pickSurfaceActive,
+    refineSubTab,
+    rightRefineOpen,
+  ]);
 
   if (!data) {
     return (
@@ -581,99 +806,51 @@ export const App: React.FC = () => {
     }
   };
 
-  const lookDevActive = inspectorOpen && inspectorTab === "refine" && refineSubTab === "appearance";
-  const transformActive = inspectorOpen && inspectorTab === "refine" && refineSubTab === "transform";
-  const meta = TAB_META[inspectorTab];
+  const lookDevActive = activeWorkspace === "stage" && rightRefineOpen && refineSubTab === "appearance";
+  const transformActive = activeWorkspace === "stage" && rightRefineOpen && refineSubTab === "transform";
 
   return (
     <div className="studio-shell">
       <a href="#main-viewport" className="skip-link">
         Skip to 3D viewport
       </a>
+
       <WorkspaceTopBar
-        activeTab={inspectorTab}
-        inspectorOpen={inspectorOpen}
+        leftCreateOpen={leftCreateOpen}
+        rightRefineOpen={rightRefineOpen}
+        activeWorkspace={activeWorkspace}
+        exportOpen={exportOpen}
+        consoleOpen={consoleOpen}
         selectedJob={selectedJob}
         activeRunningJob={activeRunningJob}
         activeVariant={activeVariant}
         runtime={data.runtime}
         activeWorkersCount={activeWorkersCount}
-        onSelectTab={handleSelectTopTab}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
+        onSelectNav={handleSelectNav}
+        onToggleConsole={() => setConsoleOpen((v) => !v)}
         onSelectVariant={setActiveVariant}
       />
 
-      {toastError && (
-        <div className="top-toast-error" role="alert" aria-live="polite">
-          <span>{toastError}</span>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            onClick={() => setToastError(null)}
-            aria-label="Dismiss error"
+      <NotificationStack
+        notices={notices}
+        onDismiss={(id) => setNotices((prev) => prev.filter((n) => n.id !== id))}
+      />
+
+      <div className="workspace-main-area">
+        <div className="workspace-stage">
+          <LeftWorkbench
+            open={leftCreateOpen && activeWorkspace === "stage"}
+            width={leftWidth}
+            onChangeWidth={handleLeftWidthChange}
+            onResetWidth={() => handleLeftWidthChange(DEFAULT_LEFT_WIDTH)}
+            onClose={() => setLeftCreateOpen(false)}
+            title="Create"
+            subtitle="Reference & queue"
           >
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
-      <div className="workspace-stage">
-        <Viewport3D
-          job={selectedJob}
-          activeVariant={activeVariant}
-          lookConfig={lookConfig}
-          activePresetName={activePresetName}
-          compareMode={compareMode}
-          lookDevOpen={lookDevActive}
-          transformConfig={transformConfig}
-          gizmoMode={transformActive ? gizmoMode : "off"}
-          transformOpen={transformActive}
-          previewMaskSurface={lookDevActive ? previewMaskSurface : null}
-          pickSurfaceActive={lookDevActive && pickSurfaceActive}
-          onToggleLookDev={() => openRefineSubTab("appearance")}
-          onToggleTransform={() => openRefineSubTab("transform")}
-          onCompareModeChange={setCompareMode}
-          onChangeTransparencyMode={(mode) =>
-            handleChangeLook(
-              {
-                ...lookConfig,
-                materialRefinement: { ...lookConfig.materialRefinement, transparencyMode: mode },
-              },
-              null
-            )
-          }
-          onCommitTransform={handleCommitTransform}
-          onRawBoundsLoaded={setRawDimensions}
-          onPickedSurface={handlePickedSurface}
-          onAssetProfiled={setAssetProfile}
-          onRegisterLookDevDriver={setLookDevDriver}
-          onRegisterCaptureRender={(fn) => {
-            captureRenderRef.current = fn;
-          }}
-          onOpenCreate={() => {
-            setInspectorTab("create");
-            setInspectorOpen(true);
-          }}
-          onSelectVariant={setActiveVariant}
-          onRefresh={refresh}
-          onError={setToastError}
-        />
-
-        <RightInspector
-          open={inspectorOpen}
-          activeTab={inspectorTab}
-          width={inspectorWidth}
-          onChangeWidth={handleInspectorWidthChange}
-          onResetWidth={handleResetInspectorWidth}
-          onClose={() => setInspectorOpen(false)}
-          title={meta.title}
-          subtitle={meta.subtitle}
-        >
-          {inspectorTab === "create" && (
             <CreateAndQueuePanel
               open
               embedded
-              onClose={() => setInspectorOpen(false)}
+              onClose={() => setLeftCreateOpen(false)}
               jobs={data.jobs}
               runtime={data.runtime}
               collections={data.collections || []}
@@ -695,31 +872,63 @@ export const App: React.FC = () => {
                 setSelectedJobId(id);
                 setActiveVariant("master");
               }}
+              onOpenCompute={() => setActiveWorkspace("compute")}
               onRefresh={refresh}
               onError={setToastError}
             />
-          )}
+          </LeftWorkbench>
 
-          {inspectorTab === "library" && (
-            <AssetLibraryDrawer
-              open
-              embedded
-              onClose={() => setInspectorOpen(false)}
-              jobs={data.jobs}
-              collections={data.collections || []}
-              selectedJobId={selectedJob?.id ?? null}
-              onSelectJob={(id) => {
-                setSelectedJobId(id);
-                setActiveVariant("master");
-              }}
-              onSelectVariant={setActiveVariant}
-              onReuseJobSettings={handleReuseJobSettings}
-              onRefresh={refresh}
-              onError={setToastError}
-            />
-          )}
+          <Viewport3D
+            job={selectedJob}
+            activeVariant={activeVariant}
+            lookConfig={lookConfig}
+            activePresetName={activePresetName}
+            compareMode={compareMode}
+            lookDevOpen={lookDevActive}
+            transformConfig={transformConfig}
+            gizmoMode={transformActive ? gizmoMode : "off"}
+            transformOpen={transformActive}
+            previewMaskSurface={lookDevActive ? previewMaskSurface : null}
+            pickSurfaceActive={lookDevActive && pickSurfaceActive}
+            onToggleLookDev={() => openRefineSubTab("appearance")}
+            onToggleTransform={() => openRefineSubTab("transform")}
+            onOpenMeshCleanup={() => openRefineSubTab("mesh")}
+            onCompareModeChange={setCompareMode}
+            onChangeTransparencyMode={(mode) =>
+              handleChangeLook(
+                {
+                  ...lookConfig,
+                  materialRefinement: { ...lookConfig.materialRefinement, transparencyMode: mode },
+                },
+                null
+              )
+            }
+            onCommitTransform={handleCommitTransform}
+            onRawBoundsLoaded={setRawDimensions}
+            onPickedSurface={handlePickedSurface}
+            onAssetProfiled={setAssetProfile}
+            onRegisterLookDevDriver={setLookDevDriver}
+            onRegisterCaptureRender={(fn) => {
+              captureRenderRef.current = fn;
+            }}
+            onOpenCreate={() => {
+              setActiveWorkspace("stage");
+              setLeftCreateOpen(true);
+            }}
+            onSelectVariant={setActiveVariant}
+            onRefresh={refresh}
+            onError={setToastError}
+          />
 
-          {inspectorTab === "refine" && (
+          <RightInspector
+            open={rightRefineOpen && activeWorkspace === "stage"}
+            width={rightWidth}
+            onChangeWidth={handleRightWidthChange}
+            onResetWidth={() => handleRightWidthChange(DEFAULT_RIGHT_WIDTH)}
+            onClose={() => setRightRefineOpen(false)}
+            title="Refine"
+            subtitle={saveStatus === "saving" ? "Saving…" : saveStatus === "saved" ? "Saved" : saveStatus === "error" ? "Save failed" : "Look, orientation & mesh"}
+          >
             <RefinePanel
               subTab={refineSubTab}
               onChangeSubTab={setRefineSubTab}
@@ -757,28 +966,51 @@ export const App: React.FC = () => {
               onRedoTransform={handleRedoTransform}
               onResetTransform={handleResetTransform}
               onSelectVariant={setActiveVariant}
-              onOpenLibrary={() => setInspectorTab("library")}
+              onOpenLibrary={() => setActiveWorkspace("library")}
               onRefresh={refresh}
               onError={setToastError}
             />
-          )}
+          </RightInspector>
 
-          {inspectorTab === "export" && (
-            <ExportPanel
-              job={selectedJob}
-              activeVariant={activeVariant}
-              exportPresets={data.export_presets}
-              simplificationBackends={data.simplification_backends}
-              defaultBackend={data.default_simplification_backend}
-              defaultTargetError={data.default_meshopt_target_error}
+          {/* Dedicated Stage-Preserving Workspaces (Viewport3D remains mounted underneath) */}
+          <WorkspaceOverlay
+            open={activeWorkspace === "library"}
+            title="Library"
+            subtitle="Generated 3D assets, collections, and derivatives"
+            onClose={() => setActiveWorkspace("stage")}
+          >
+            <AssetLibraryDrawer
+              open
+              embedded
+              galleryMode
+              onClose={() => setActiveWorkspace("stage")}
+              jobs={data.jobs}
+              collections={data.collections || []}
+              selectedJobId={selectedJob?.id ?? null}
+              onSelectJob={(id) => {
+                setSelectedJobId(id);
+                setActiveVariant("master");
+                setActiveWorkspace("stage");
+              }}
               onSelectVariant={setActiveVariant}
-              onOpenLibrary={() => setInspectorTab("library")}
+              onReuseJobSettings={handleReuseJobSettings}
+              onOpenExport={(id) => {
+                setSelectedJobId(id);
+                setActiveVariant("master");
+                setActiveWorkspace("stage");
+                setExportOpen(true);
+              }}
               onRefresh={refresh}
               onError={setToastError}
             />
-          )}
+          </WorkspaceOverlay>
 
-          {inspectorTab === "compute" && (
+          <WorkspaceOverlay
+            open={activeWorkspace === "compute"}
+            title="Compute"
+            subtitle="Colab GPU runtime, worker pool, and CU budget guardrails"
+            onClose={() => setActiveWorkspace("stage")}
+          >
             <ComputePanel
               runtime={data.runtime}
               workers={workers}
@@ -788,14 +1020,19 @@ export const App: React.FC = () => {
               activeRunningJob={activeRunningJob}
               jobs={data.jobs}
               intermediateCache={data.intermediate_cache}
-              onOpenSettings={() => setInspectorTab("settings")}
+              onOpenSettings={() => setActiveWorkspace("settings")}
               onRetryJob={(j) => void handleRetryJob(j)}
               onRefresh={refresh}
               onError={setToastError}
             />
-          )}
+          </WorkspaceOverlay>
 
-          {inspectorTab === "settings" && (
+          <WorkspaceOverlay
+            open={activeWorkspace === "settings"}
+            title="Settings"
+            subtitle="Accounts, studio setup, local cache, and storage health"
+            onClose={() => setActiveWorkspace("stage")}
+          >
             <SettingsPanel
               google={data.auth.google}
               hfConfigured={data.auth.hf_token_configured}
@@ -804,12 +1041,56 @@ export const App: React.FC = () => {
               comfyVersion={`${data.comfyui.version_tag} (${data.comfyui.commit_sha.slice(0, 8)})`}
               intermediateCache={data.intermediate_cache}
               generationPresets={[...BUILTIN_GENERATION_PRESETS, ...customGenPresets]}
+              onOpenSetupWizard={() => setSetupOpen(true)}
+              onContinueToCreate={() => {
+                setActiveWorkspace("stage");
+                setLeftCreateOpen(true);
+              }}
               onRefresh={refresh}
               onError={setToastError}
             />
-          )}
-        </RightInspector>
+          </WorkspaceOverlay>
+        </div>
+
+        <DiagnosticsConsole
+          open={consoleOpen}
+          height={consoleHeight}
+          onToggleOpen={() => setConsoleOpen((v) => !v)}
+          onChangeHeight={handleConsoleHeightChange}
+          onResetHeight={() => handleConsoleHeightChange(DEFAULT_CONSOLE_HEIGHT)}
+          job={selectedJob}
+          jobs={data.jobs}
+          runtime={data.runtime}
+          workers={workers}
+          intermediateCache={data.intermediate_cache}
+          settings={data.settings}
+          onRetryJob={(j) => void handleRetryJob(j)}
+          onRefresh={refresh}
+        />
       </div>
+
+      <ExportDialog
+        open={exportOpen}
+        title="Export GLB"
+        subtitle="Download master geometry or optimize for game and web targets"
+        onClose={() => setExportOpen(false)}
+      >
+        <ExportPanel
+          job={selectedJob}
+          activeVariant={activeVariant}
+          exportPresets={data.export_presets}
+          simplificationBackends={data.simplification_backends}
+          defaultBackend={data.default_simplification_backend}
+          defaultTargetError={data.default_meshopt_target_error}
+          onSelectVariant={setActiveVariant}
+          onOpenLibrary={() => {
+            setExportOpen(false);
+            setActiveWorkspace("library");
+          }}
+          onRefresh={refresh}
+          onError={setToastError}
+        />
+      </ExportDialog>
 
       <SetupWizardModal
         open={setupOpen}

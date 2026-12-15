@@ -7,13 +7,14 @@ import {
   Redo2,
   RotateCcw,
   RotateCw,
-  Scaling,
   Undo2,
   X,
 } from "lucide-react";
 import * as THREE from "three";
 import { studioApi } from "../api";
 import type { JobRecord, PivotMode, TransformConfig, TransformGizmoMode } from "../types";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { StudioToggle } from "./ui/StudioToggle";
 
 export const DEFAULT_TRANSFORM_CONFIG: TransformConfig = {
   pivot_mode: "bottom_center",
@@ -97,6 +98,7 @@ export const TransformPanel: React.FC<Props> = ({
   onError,
 }) => {
   const [autoOrienting, setAutoOrienting] = useState(false);
+  const [dimWarning, setDimWarning] = useState<string | null>(null);
 
   const rawDims: [number, number, number] = rawDimensions || [1, 1, 1];
   const currentDims = useMemo(
@@ -208,7 +210,11 @@ export const TransformPanel: React.FC<Props> = ({
   };
 
   const handleDimensionChange = (axis: 0 | 1 | 2, targetDim: number) => {
-    if (!Number.isFinite(targetDim) || targetDim <= 0.01) return;
+    if (!Number.isFinite(targetDim) || targetDim < 0.02) {
+      setDimWarning("Minimum dimension is 0.02 m");
+      return;
+    }
+    setDimWarning(null);
     const curDim = Math.max(1e-4, currentDims[axis]);
     const ratio = targetDim / curDim;
     const nextScale: [number, number, number] = transformConfig.uniform_scale
@@ -317,48 +323,37 @@ export const TransformPanel: React.FC<Props> = ({
 
           <div className="inline-field-row">
             <span className="muted-xs">Pivot</span>
-            <div className="seg-group">
-              {(
-                [
-                  ["bottom_center", "Bottom"],
-                  ["center", "Center"],
-                  ["origin", "Origin"],
-                ] as Array<[PivotMode, string]>
-              ).map(([pm, label]) => (
-                <button
-                  key={pm}
-                  type="button"
-                  className={`seg-btn ${transformConfig.pivot_mode === pm ? "active" : ""}`}
-                  onClick={() => onCommitTransform({ ...transformConfig, pivot_mode: pm })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<PivotMode>
+              compact
+              ariaLabel="Transform pivot"
+              value={transformConfig.pivot_mode}
+              onChange={(pm) => onCommitTransform({ ...transformConfig, pivot_mode: pm })}
+              options={[
+                { value: "bottom_center", label: "Bottom" },
+                { value: "center", label: "Center" },
+                { value: "origin", label: "Origin" },
+              ]}
+            />
           </div>
         </div>
 
         <div className="look-group">
-          <div className="look-group-title">Viewport Gizmo</div>
-          <div className="seg-group">
-            {(
-              [
-                ["off", "Off"],
-                ["translate", "Move"],
-                ["rotate", "Rotate"],
-                ["scale", "Scale"],
-              ] as Array<[TransformGizmoMode, string]>
-            ).map(([gm, label]) => (
-              <button
-                key={gm}
-                type="button"
-                className={`seg-btn ${gizmoMode === gm ? "active" : ""}`}
-                onClick={() => onChangeGizmoMode(gm)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="row-between">
+            <div className="look-group-title">Viewport Gizmo</div>
+            <span className="mono-xs muted-text">W / E / R</span>
           </div>
+          <SegmentedControl<TransformGizmoMode>
+            compact
+            ariaLabel="Viewport gizmo mode"
+            value={gizmoMode}
+            onChange={onChangeGizmoMode}
+            options={[
+              { value: "off", label: "Off" },
+              { value: "translate", label: "Move" },
+              { value: "rotate", label: "Rotate" },
+              { value: "scale", label: "Scale" },
+            ]}
+          />
         </div>
 
         <div className="look-group">
@@ -412,25 +407,20 @@ export const TransformPanel: React.FC<Props> = ({
 
         <div className="look-group">
           <div className="row-between">
-            <span className="look-group-title">
-              <Scaling size={12} /> Scale
-            </span>
-            <label className="checkbox-row-sm">
-              <input
-                type="checkbox"
-                checked={transformConfig.uniform_scale}
-                onChange={(e) => {
-                  const uni = e.target.checked;
-                  const s = transformConfig.scale[0];
-                  onCommitTransform({
-                    ...transformConfig,
-                    uniform_scale: uni,
-                    scale: uni ? [s, s, s] : transformConfig.scale,
-                  });
-                }}
-              />
-              <span>Uniform</span>
-            </label>
+            <span className="look-group-title">Scale</span>
+            <StudioToggle
+              compact
+              label="Uniform"
+              checked={transformConfig.uniform_scale}
+              onChange={(uni) => {
+                const s = transformConfig.scale[0];
+                onCommitTransform({
+                  ...transformConfig,
+                  uniform_scale: uni,
+                  scale: uni ? [s, s, s] : transformConfig.scale,
+                });
+              }}
+            />
           </div>
           <div className="xyz-grid">
             {(["X", "Y", "Z"] as const).map((label, idx) => (
@@ -450,7 +440,10 @@ export const TransformPanel: React.FC<Props> = ({
         </div>
 
         <div className="look-group">
-          <div className="look-group-title">World Dimensions (W × H × D)</div>
+          <div className="row-between">
+            <div className="look-group-title">Dimensions (m)</div>
+            <span className="mono-xs muted-text">W × H × D</span>
+          </div>
           <div className="xyz-grid">
             {(["W", "H", "D"] as const).map((label, idx) => (
               <label key={label} className="xyz-field">
@@ -465,9 +458,7 @@ export const TransformPanel: React.FC<Props> = ({
               </label>
             ))}
           </div>
-          <span className="muted-xs">
-            Approved transforms are non-destructive in the viewport and automatically baked into exported GLBs while preserving UVs and materials.
-          </span>
+          {dimWarning && <span className="field-warn">{dimWarning}</span>}
         </div>
       </div>
     </div>

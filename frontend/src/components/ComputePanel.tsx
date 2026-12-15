@@ -23,8 +23,9 @@ import type {
   StudioSettings,
   WorkerState,
 } from "../types";
-import { ProgressAndDiagnostics } from "./ProgressAndDiagnostics";
 import { DisclosureSection } from "./ui/DisclosureSection";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { StudioToggle } from "./ui/StudioToggle";
 
 interface Props {
   runtime: RuntimeState;
@@ -221,329 +222,329 @@ export const ComputePanel: React.FC<Props> = ({
   const isAgentVerification = runtime.budget_mode === "agent_verification";
   const hasBudgetWarning = Boolean(runtime.budget_warning_active && runtime.budget_warning_message);
 
+  const activeJobRef = activeRunningJob || selectedJob;
+  void onRetryJob;
+  void jobs;
+
   return (
-    <div className="inspector-stack">
-      <section className="inspector-section">
-        <div className="section-header-row">
-          <div className="section-heading">
-            <Cpu size={14} aria-hidden="true" />
-            <span>Colab GPU Pool ({activeWorkersCount}/{execMode === "standard" ? 1 : targetWorkers})</span>
+    <div className="workspace-grid-2">
+      <div className="workspace-col">
+        <section className="inspector-section">
+          <div className="section-header-row">
+            <div className="section-heading">
+              <Cpu size={15} aria-hidden="true" />
+              <span>Colab GPU Pool ({activeWorkersCount}/{execMode === "standard" ? 1 : targetWorkers})</span>
+            </div>
+            {isConnected && (
+              <span className={`health-tag ${runtime.worker_health === "HEALTHY" ? "ok" : "warn"}`}>
+                <Activity size={12} aria-hidden="true" /> {runtime.worker_health}
+              </span>
+            )}
           </div>
-          {isConnected && (
-            <span className={`health-tag ${runtime.worker_health === "HEALTHY" ? "ok" : "warn"}`}>
-              <Activity size={11} aria-hidden="true" /> {runtime.worker_health}
-            </span>
+
+          {(runtime.pool_notice || runtime.status_detail) && (
+            <p className="field-hint">{runtime.pool_notice || runtime.status_detail}</p>
           )}
-        </div>
 
-        {(runtime.pool_notice || runtime.status_detail) && (
-          <p className="field-hint">{runtime.pool_notice || runtime.status_detail}</p>
-        )}
-
-        <div className="pool-mode-row">
-          <div className="segmented-sm" role="group" aria-label="Execution mode">
-            {(["standard", "parallel", "adaptive"] as ExecutionMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                className={`seg-btn-sm ${execMode === m ? "is-active" : ""}`}
-                onClick={() =>
-                  void toggleSetting({
-                    execution_mode: m,
-                    target_workers: m === "standard" ? 1 : Math.max(2, targetWorkers),
-                  })
-                }
+          <div className="pool-mode-row">
+            <SegmentedControl<ExecutionMode>
+              compact
+              ariaLabel="Execution mode"
+              value={execMode}
+              onChange={(m) =>
+                void toggleSetting({
+                  execution_mode: m,
+                  target_workers: m === "standard" ? 1 : Math.max(2, targetWorkers),
+                })
+              }
+              options={[
+                { value: "standard", label: "Standard" },
+                { value: "parallel", label: "Parallel" },
+                { value: "adaptive", label: "Adaptive" },
+              ]}
+            />
+            {execMode !== "standard" && (
+              <select
+                className="select-xs"
+                value={targetWorkers}
+                onChange={(e) => void toggleSetting({ target_workers: Number(e.target.value) })}
+                aria-label="Target GPU workers"
               >
-                {m === "standard" ? "Standard" : m === "parallel" ? "Parallel" : "Adaptive"}
-              </button>
-            ))}
+                <option value={2}>2 GPUs</option>
+                <option value={3}>3 GPUs</option>
+              </select>
+            )}
           </div>
-          {execMode !== "standard" && (
+
+          <div className="runtime-action-row">
             <select
-              className="select-xs"
-              value={targetWorkers}
-              onChange={(e) => void toggleSetting({ target_workers: Number(e.target.value) })}
-              aria-label="Target GPU workers"
+              className="select-sm"
+              value={selectedGpu}
+              disabled={isTransitioning || busy}
+              onChange={(e) => {
+                const g = e.target.value as GpuType;
+                setSelectedGpu(g);
+                void toggleSetting({ preferred_gpu: g });
+              }}
+              aria-label="Target Colab GPU"
             >
-              <option value={2}>2 GPUs</option>
-              <option value={3}>3 GPUs</option>
+              <option value="L4">NVIDIA L4 (24 GB)</option>
+              <option value="A100">NVIDIA A100 (40/80 GB)</option>
+              <option value="H100">NVIDIA H100 (80 GB)</option>
+              <option value="T4">NVIDIA T4 (16 GB)</option>
             </select>
-          )}
-        </div>
 
-        <div className="runtime-action-row">
-          <select
-            className="select-sm"
-            value={selectedGpu}
-            disabled={isTransitioning || busy}
-            onChange={(e) => {
-              const g = e.target.value as GpuType;
-              setSelectedGpu(g);
-              void toggleSetting({ preferred_gpu: g });
-            }}
-            aria-label="Target Colab GPU"
-          >
-            <option value="L4">NVIDIA L4 (24 GB)</option>
-            <option value="A100">NVIDIA A100 (40/80 GB)</option>
-            <option value="H100">NVIDIA H100 (80 GB)</option>
-            <option value="T4">NVIDIA T4 (16 GB)</option>
-          </select>
+            {!isConnected ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void handleConnect()}
+                disabled={busy || isTransitioning}
+              >
+                {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Zap size={14} />}
+                <span>{googleAuthenticated ? `Connect${execMode === "parallel" ? ` (${targetWorkers})` : ""}` : "Sign In"}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => void handleDisconnect()}
+                disabled={busy || isTransitioning}
+              >
+                {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Power size={14} />}
+                <span>Stop All</span>
+              </button>
+            )}
+          </div>
 
-          {!isConnected ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => void handleConnect()}
-              disabled={busy || isTransitioning}
-            >
-              {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Zap size={14} />}
-              <span>{googleAuthenticated ? `Connect${execMode === "parallel" ? ` (${targetWorkers})` : ""}` : "Sign In"}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-danger btn-sm"
-              onClick={() => void handleDisconnect()}
-              disabled={busy || isTransitioning}
-            >
-              {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Power size={14} />}
-              <span>Stop All</span>
-            </button>
-          )}
-        </div>
+          {workers.length > 0 && (
+            <div className="worker-list-compact">
+              {workers.map((w, idx) => {
+                const wActive = ["ALLOCATING", "BOOTSTRAPPING", "ACTIVE_IDLE", "ACTIVE_BUSY", "RECONNECTING"].includes(
+                  w.status
+                );
+                const lockedByStandard = execMode === "standard" && idx > 0 && !wActive;
+                const wExpanded = Boolean(expandedWorkers[w.worker_id]);
+                const wBusy = workerBusyId === w.worker_id;
+                const wDot =
+                  w.status === "ACTIVE_IDLE"
+                    ? "dot-ok"
+                    : w.status === "ACTIVE_BUSY" || w.status === "ALLOCATING" || w.status === "BOOTSTRAPPING"
+                    ? "dot-active"
+                    : w.status === "ALLOCATION_LIMITED" || w.status === "RECONNECTING" || w.worker_health === "DEGRADED"
+                    ? "dot-warn"
+                    : w.status === "FAILED"
+                    ? "dot-err"
+                    : "dot-off";
+                return (
+                  <div key={w.worker_id} className={`worker-card-mini ${lockedByStandard ? "is-muted" : ""}`}>
+                    <div className="worker-card-row">
+                      <button
+                        type="button"
+                        className="worker-expand-btn"
+                        onClick={() =>
+                          setExpandedWorkers((prev) => ({ ...prev, [w.worker_id]: !prev[w.worker_id] }))
+                        }
+                        aria-expanded={wExpanded}
+                        aria-label={`Toggle details for ${w.worker_id}`}
+                      >
+                        {wExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        <span className={`status-dot ${wDot}`} />
+                        <span className="mono-xs">{w.worker_id.replace("worker-", "Worker ")}</span>
+                        <span className="muted-xs">{w.gpu_type}</span>
+                      </button>
 
-        {workers.length > 0 && (
-          <div className="worker-list-compact">
-            {workers.map((w) => {
-              const wActive = ["ALLOCATING", "BOOTSTRAPPING", "ACTIVE_IDLE", "ACTIVE_BUSY", "RECONNECTING"].includes(
-                w.status
-              );
-              const wExpanded = Boolean(expandedWorkers[w.worker_id]);
-              const wBusy = workerBusyId === w.worker_id;
-              const wDot =
-                w.status === "ACTIVE_IDLE"
-                  ? "dot-ok"
-                  : w.status === "ACTIVE_BUSY" || w.status === "ALLOCATING" || w.status === "BOOTSTRAPPING"
-                  ? "dot-active"
-                  : w.status === "ALLOCATION_LIMITED" || w.status === "RECONNECTING" || w.worker_health === "DEGRADED"
-                  ? "dot-warn"
-                  : w.status === "FAILED"
-                  ? "dot-err"
-                  : "dot-off";
-              return (
-                <div key={w.worker_id} className="worker-card-mini">
-                  <div className="worker-card-row">
-                    <button
-                      type="button"
-                      className="worker-expand-btn"
-                      onClick={() =>
-                        setExpandedWorkers((prev) => ({ ...prev, [w.worker_id]: !prev[w.worker_id] }))
-                      }
-                      aria-label={`Toggle details for ${w.worker_id}`}
-                    >
-                      {wExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                      <span className={`status-dot ${wDot}`} />
-                      <span className="mono-xs">{w.worker_id.replace("worker-", "Worker ")}</span>
-                      <span className="muted-xs">{w.gpu_type}</span>
-                    </button>
-
-                    <div className="worker-meta-inline">
-                      {w.loaded_models.length > 0 && (
-                        <span className="warm-pill" title={`Warm model(s): ${w.loaded_models.join(", ")}`}>
-                          {w.loaded_models[0]}
-                        </span>
-                      )}
-                      {wActive ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-xs"
-                          disabled={wBusy}
-                          onClick={() => void handleWorkerAction(w.worker_id, "disconnect")}
-                        >
-                          {wBusy ? <Loader2 size={11} className="spin" /> : "Stop"}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-xs"
-                          disabled={wBusy}
-                          onClick={() => void handleWorkerAction(w.worker_id, "connect")}
-                        >
-                          {wBusy ? <Loader2 size={11} className="spin" /> : "Start"}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {wExpanded && (
-                    <div className="worker-diag-drawer">
-                      <div className="kv-row">
-                        <span className="kv-label">Session</span>
-                        <span className="mono-xs">
-                          {w.session_name} · {w.status}
-                        </span>
-                      </div>
-                      <div className="kv-row">
-                        <span className="kv-label">Attributed CU</span>
-                        <span className="mono-xs mono-num">{(w.session_ccu_attributed || 0).toFixed(3)} CU</span>
-                      </div>
-                      {w.vram_total_mb ? (
-                        <div className="kv-row">
-                          <span className="kv-label">VRAM / Util</span>
-                          <span className="mono-xs mono-num">
-                            {w.gpu_util_pct ?? 0}% · {((w.vram_used_mb ?? 0) / 1024).toFixed(1)}/
-                            {(w.vram_total_mb / 1024).toFixed(1)} GB
+                      <div className="worker-meta-inline">
+                        {w.loaded_models.length > 0 && (
+                          <span className="warm-pill" title={`Warm model(s): ${w.loaded_models.join(", ")}`}>
+                            {w.loaded_models[0]}
                           </span>
-                        </div>
-                      ) : null}
-                      {w.status_detail && <div className="muted-xs">{w.status_detail}</div>}
-                      {w.last_error && <div className="text-err-xs">{w.last_error}</div>}
-                      {wActive && (
-                        <div className="worker-diag-actions">
+                        )}
+                        {wActive ? (
                           <button
                             type="button"
                             className="btn btn-ghost btn-xs"
                             disabled={wBusy}
-                            onClick={() => void handleWorkerAction(w.worker_id, "reconnect")}
+                            onClick={() => void handleWorkerAction(w.worker_id, "disconnect")}
                           >
-                            <RefreshCw size={11} /> Reconnect
+                            {wBusy ? <Loader2 size={12} className="spin" /> : "Stop"}
                           </button>
-                        </div>
-                      )}
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            disabled={wBusy || lockedByStandard}
+                            title={lockedByStandard ? "Switch to Parallel or Adaptive to start extra workers" : "Start worker"}
+                            onClick={() => void handleWorkerAction(w.worker_id, "connect")}
+                          >
+                            {wBusy ? <Loader2 size={12} className="spin" /> : lockedByStandard ? "Standard (1 GPU)" : "Start"}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
-      <section className="inspector-section">
-        <div className="section-heading">Compute Balance &amp; Guardrails</div>
-        <div className="kv-list">
-          {runtime.vram_total_mb ? (
+                    {wExpanded && (
+                      <div className="worker-diag-drawer">
+                        <div className="kv-row">
+                          <span className="kv-label">Session</span>
+                          <span className="mono-xs">
+                            {w.session_name} · {w.status}
+                          </span>
+                        </div>
+                        <div className="kv-row">
+                          <span className="kv-label">Attributed CU</span>
+                          <span className="mono-xs mono-num">{(w.session_ccu_attributed || 0).toFixed(3)} CU</span>
+                        </div>
+                        <div className="kv-row">
+                          <span className="kv-label">VRAM / Util</span>
+                          <span className="mono-xs mono-num">
+                            {wActive && w.vram_total_mb
+                              ? `${w.gpu_util_pct ?? 0}% · ${((w.vram_used_mb ?? 0) / 1024).toFixed(1)}/${(w.vram_total_mb / 1024).toFixed(1)} GB`
+                              : "Offline"}
+                          </span>
+                        </div>
+                        {w.status_detail && <div className="muted-xs">{w.status_detail}</div>}
+                        {w.last_error && <div className="text-err-xs">{w.last_error}</div>}
+                        {wActive && (
+                          <div className="worker-diag-actions">
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              disabled={wBusy}
+                              onClick={() => void handleWorkerAction(w.worker_id, "reconnect")}
+                            >
+                              <RefreshCw size={12} /> Reconnect
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="workspace-col">
+        <section className="inspector-section">
+          <div className="section-heading">Compute Balance &amp; Guardrails</div>
+          <div className="kv-list">
             <div className="kv-row">
               <span className="kv-label">Active GPU / VRAM</span>
               <span className="mono-xs mono-num">
-                {runtime.gpu_util_pct ?? 0}% · {((runtime.vram_used_mb ?? 0) / 1024).toFixed(1)}/
-                {(runtime.vram_total_mb / 1024).toFixed(1)} GB
+                {isConnected && runtime.vram_total_mb
+                  ? `${runtime.gpu_util_pct ?? 0}% · ${((runtime.vram_used_mb ?? 0) / 1024).toFixed(1)}/${(runtime.vram_total_mb / 1024).toFixed(1)} GB`
+                  : "Offline"}
               </span>
             </div>
-          ) : null}
-          <div className="kv-row">
-            <span className="kv-label">Colab Balance</span>
-            <span className="mono-xs mono-num">
-              {runtime.ccu_balance !== null ? `${runtime.ccu_balance.toFixed(2)} CU` : "--"}
-              {runtime.ccu_burn_rate_per_hour !== null ? ` (${runtime.ccu_burn_rate_per_hour.toFixed(2)}/hr)` : ""}
-            </span>
-          </div>
-          <div className="kv-row">
-            <span className="kv-label">
-              Session Usage{runtime.session_ccu_source === "estimated" && isConnected ? " (est.)" : ""}
-            </span>
-            <span className={`mono-xs mono-num ${hasBudgetWarning ? "text-warn" : ""}`}>
-              {sessionCu.toFixed(2)} CU
-            </span>
-          </div>
-          <div className="kv-row">
-            <span className="kv-label">Cumulative Tracked</span>
-            <div className="inline-actions">
-              <span className="mono-xs mono-num">{cumulativeCu.toFixed(2)} CU</span>
-              <button
-                type="button"
-                className="icon-btn-sm"
-                onClick={() => void handleResetCu()}
-                title="Reset cumulative CU counter"
-                aria-label="Reset cumulative CU counter"
-              >
-                <RotateCcw size={12} />
-              </button>
+            <div className="kv-row">
+              <span className="kv-label">Colab Balance</span>
+              <span className="mono-xs mono-num">
+                {runtime.ccu_balance !== null ? `${runtime.ccu_balance.toFixed(2)} CU` : "--"}
+                {runtime.ccu_burn_rate_per_hour !== null ? ` (${runtime.ccu_burn_rate_per_hour.toFixed(2)}/hr)` : ""}
+              </span>
             </div>
-          </div>
-        </div>
-
-        {hasBudgetWarning && (
-          <div className="inline-notice is-warn" role="status">
-            <AlertTriangle size={13} aria-hidden="true" />
-            <span>{runtime.budget_warning_message}</span>
-          </div>
-        )}
-
-        <DisclosureSection title="Idle shutdown & CU cap settings">
-          {countdown !== null && (
             <div className="kv-row">
               <span className="kv-label">
-                <Clock size={12} /> Idle stop countdown
+                Session Usage{runtime.session_ccu_source === "estimated" && isConnected ? " (est.)" : ""}
               </span>
+              <span className={`mono-xs mono-num ${hasBudgetWarning ? "text-warn" : ""}`}>
+                {sessionCu.toFixed(2)} CU
+              </span>
+            </div>
+            <div className="kv-row">
+              <span className="kv-label">Cumulative Tracked</span>
               <div className="inline-actions">
-                <span className="mono-xs mono-num">{countdown}</span>
-                <button type="button" className="btn btn-ghost btn-xs" onClick={() => void handleExtend()}>
-                  Extend
+                <span className="mono-xs mono-num">{cumulativeCu.toFixed(2)} CU</span>
+                <button
+                  type="button"
+                  className="om-icon-btn"
+                  onClick={() => void handleResetCu()}
+                  title="Reset cumulative CU counter"
+                  aria-label="Reset cumulative CU counter"
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
                 </button>
               </div>
             </div>
+          </div>
+
+          {hasBudgetWarning && (
+            <div className="inline-notice is-warn" role="status">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{runtime.budget_warning_message}</span>
+            </div>
           )}
 
-          <div className="field-row">
-            <label htmlFor="compute-idle-timeout" className="field-label">
-              Idle timeout
-            </label>
-            <select
-              id="compute-idle-timeout"
-              className="select-xs"
-              value={settings.idle_timeout_seconds}
-              onChange={(e) => void toggleSetting({ idle_timeout_seconds: Number(e.target.value) })}
-            >
-              <option value={600}>10 min</option>
-              <option value={900}>15 min</option>
-              <option value={1800}>30 min</option>
-              <option value={3600}>60 min</option>
-            </select>
-          </div>
+          <DisclosureSection title="Idle shutdown & CU cap" defaultOpen>
+            {countdown !== null && (
+              <div className="kv-row">
+                <span className="kv-label">
+                  <Clock size={12} aria-hidden="true" /> Idle stop countdown
+                </span>
+                <div className="inline-actions">
+                  <span className="mono-xs mono-num">{countdown}</span>
+                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => void handleExtend()}>
+                    Extend
+                  </button>
+                </div>
+              </div>
+            )}
 
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
+            <div className="field-row">
+              <label htmlFor="compute-idle-timeout" className="field-label">
+                Idle timeout
+              </label>
+              <select
+                id="compute-idle-timeout"
+                className="select-xs"
+                value={settings.idle_timeout_seconds}
+                onChange={(e) => void toggleSetting({ idle_timeout_seconds: Number(e.target.value) })}
+              >
+                <option value={600}>10 min</option>
+                <option value={900}>15 min</option>
+                <option value={1800}>30 min</option>
+                <option value={3600}>60 min</option>
+              </select>
+            </div>
+
+            <StudioToggle
+              label="Keep GPU warm (pause idle stop)"
               checked={settings.keep_gpu_warm}
-              onChange={(e) => void toggleSetting({ keep_gpu_warm: e.target.checked })}
+              onChange={(v) => void toggleSetting({ keep_gpu_warm: v })}
             />
-            <span>Keep GPU warm (pause idle stop)</span>
-          </label>
 
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
+            <StudioToggle
+              label="Stop GPU when queue finishes"
               checked={settings.disconnect_on_queue_complete}
-              onChange={(e) => void toggleSetting({ disconnect_on_queue_complete: e.target.checked })}
+              onChange={(v) => void toggleSetting({ disconnect_on_queue_complete: v })}
             />
-            <span>Stop GPU automatically when queue finishes</span>
-          </label>
 
-          <div className="field-row">
-            <label htmlFor="compute-guard-scope" className="field-label">
-              Budget guard scope
-            </label>
-            <select
-              id="compute-guard-scope"
-              className="select-xs"
-              value={settings.ccu_cap_scope || "session"}
-              disabled={isAgentVerification}
-              onChange={(e) => void toggleSetting({ ccu_cap_scope: e.target.value as BudgetScope })}
-            >
-              <option value="session">Per session</option>
-              <option value="cumulative">Cumulative</option>
-            </select>
-          </div>
+            <div className="field-row">
+              <label htmlFor="compute-guard-scope" className="field-label">
+                Budget guard scope
+              </label>
+              <select
+                id="compute-guard-scope"
+                className="select-xs"
+                value={settings.ccu_cap_scope || "session"}
+                disabled={isAgentVerification}
+                onChange={(e) => void toggleSetting({ ccu_cap_scope: e.target.value as BudgetScope })}
+              >
+                <option value="session">Per session</option>
+                <option value="cumulative">Cumulative</option>
+              </select>
+            </div>
 
-          <div className="guard-input-row">
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
+            <div className="guard-input-row">
+              <StudioToggle
+                compact
+                label="Soft warning"
                 checked={Boolean(settings.ccu_warn_enabled)}
                 disabled={isAgentVerification}
-                onChange={(e) => {
-                  const checked = e.target.checked;
+                onChange={(checked) => {
                   const val = parsePositiveNumber(warnDraft, 0.1) ?? 5;
                   void toggleSetting(
                     checked
@@ -552,35 +553,32 @@ export const ComputePanel: React.FC<Props> = ({
                   );
                 }}
               />
-              <span>Soft warning</span>
-            </label>
-            <div className="guard-num-wrap">
-              <input
-                type="number"
-                min={0.1}
-                step={0.5}
-                className="input-xs"
-                value={warnDraft}
-                disabled={isAgentVerification || !settings.ccu_warn_enabled}
-                onChange={(e) => setWarnDraft(e.target.value)}
-                onBlur={commitWarnThreshold}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitWarnThreshold();
-                }}
-                aria-label="Soft CU warning threshold"
-              />
-              <span className="mono-xs muted-text">CU</span>
+              <div className="guard-num-wrap">
+                <input
+                  type="number"
+                  min={0.1}
+                  step={0.5}
+                  className="input-xs"
+                  value={warnDraft}
+                  disabled={isAgentVerification || !settings.ccu_warn_enabled}
+                  onChange={(e) => setWarnDraft(e.target.value)}
+                  onBlur={commitWarnThreshold}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitWarnThreshold();
+                  }}
+                  aria-label="Soft CU warning threshold"
+                />
+                <span className="mono-xs muted-text">CU</span>
+              </div>
             </div>
-          </div>
 
-          <div className="guard-input-row">
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
+            <div className="guard-input-row">
+              <StudioToggle
+                compact
+                label="Strict CU cap"
                 checked={Boolean(settings.ccu_cap_enabled)}
                 disabled={isAgentVerification}
-                onChange={(e) => {
-                  const checked = e.target.checked;
+                onChange={(checked) => {
                   const val = parsePositiveNumber(capDraft, 0.5) ?? 20;
                   void toggleSetting(
                     checked
@@ -589,42 +587,62 @@ export const ComputePanel: React.FC<Props> = ({
                   );
                 }}
               />
-              <span>Strict CU cap</span>
-            </label>
-            <div className="guard-num-wrap">
-              <input
-                type="number"
-                min={0.5}
-                step={1}
-                className="input-xs"
-                value={capDraft}
-                disabled={isAgentVerification || !settings.ccu_cap_enabled}
-                onChange={(e) => setCapDraft(e.target.value)}
-                onBlur={commitCapValue}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitCapValue();
-                }}
-                aria-label="Optional strict CU cap"
-              />
-              <span className="mono-xs muted-text">CU</span>
+              <div className="guard-num-wrap">
+                <input
+                  type="number"
+                  min={0.5}
+                  step={1}
+                  className="input-xs"
+                  value={capDraft}
+                  disabled={isAgentVerification || !settings.ccu_cap_enabled}
+                  onChange={(e) => setCapDraft(e.target.value)}
+                  onBlur={commitCapValue}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitCapValue();
+                  }}
+                  aria-label="Optional strict CU cap"
+                />
+                <span className="mono-xs muted-text">CU</span>
+              </div>
+            </div>
+          </DisclosureSection>
+        </section>
+
+        <section className="inspector-section">
+          <div className="section-heading">Transfer &amp; Sync Telemetry</div>
+          <div className="kv-list">
+            <div className="kv-row">
+              <span className="kv-label">Upload Speed</span>
+              <span className="mono-xs mono-num">
+                {settings.measured_upload_mbps !== null ? `${settings.measured_upload_mbps.toFixed(2)} MB/s` : "--"}
+              </span>
+            </div>
+            <div className="kv-row">
+              <span className="kv-label">HF Ingress</span>
+              <span className="mono-xs mono-num">
+                {settings.measured_hf_download_mbps !== null ? `${settings.measured_hf_download_mbps.toFixed(2)} MB/s` : "--"}
+              </span>
+            </div>
+            <div className="kv-row">
+              <span className="kv-label">Checkpoint Sync</span>
+              <span className="mono-xs mono-num">
+                {intermediateCache && intermediateCache.stage_count > 0
+                  ? `${intermediateCache.stage_count} stages · ${intermediateCache.compression_ratio}x`
+                  : "Idle"}
+              </span>
+            </div>
+            <div className="kv-row">
+              <span className="kv-label">Active Job</span>
+              <span className="mono-xs">
+                {activeJobRef ? activeJobRef.stage : "None"}
+              </span>
             </div>
           </div>
-        </DisclosureSection>
-      </section>
-
-      <ProgressAndDiagnostics
-        open
-        embedded
-        onClose={() => {}}
-        job={activeRunningJob || selectedJob}
-        jobs={jobs}
-        runtime={runtime}
-        workers={workers}
-        intermediateCache={intermediateCache}
-        settings={settings}
-        onRetryJob={onRetryJob}
-        onRefresh={onRefresh}
-      />
+          <p className="field-hint">
+            Open the bottom Console (`) for full execution logs, worker filters, and checkpoint recovery.
+          </p>
+        </section>
+      </div>
     </div>
   );
 };

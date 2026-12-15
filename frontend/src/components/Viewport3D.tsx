@@ -15,18 +15,17 @@ import {
   Box,
   ChevronUp,
   Columns2,
+  Droplet,
   Eye,
   Info,
+  Layers,
   Loader2,
-  Move3d,
   RefreshCcw,
   RotateCw,
   SlidersHorizontal,
-  Sparkles,
   SplitSquareHorizontal,
   X,
 } from "lucide-react";
-import { studioApi } from "../api";
 import { profileAssetFromScene } from "../lookdev/assetProfiler";
 import { NEUTRAL_LOOK_CONFIG } from "../lookdev/presets";
 import {
@@ -51,7 +50,8 @@ import type {
   ToneMappingMode,
   TransparencyMode,
 } from "../lookdev/types";
-import type { GeometryProfile, JobRecord, TransformConfig, TransformGizmoMode } from "../types";
+import type { JobRecord, TransformConfig, TransformGizmoMode } from "../types";
+import { formatAssetTitle } from "../utils/assetTitle";
 
 type ShadingMode =
   | "pbr"
@@ -78,6 +78,7 @@ interface Props {
   pickSurfaceActive?: boolean;
   onToggleLookDev: () => void;
   onToggleTransform: () => void;
+  onOpenMeshCleanup?: () => void;
   onCompareModeChange: (mode: CompareMode) => void;
   onChangeTransparencyMode?: (mode: TransparencyMode) => void;
   onCommitTransform: (next: TransformConfig) => void;
@@ -180,14 +181,12 @@ export const Viewport3D: React.FC<Props> = ({
   lookConfig,
   activePresetName,
   compareMode,
-  lookDevOpen,
   transformConfig,
   gizmoMode,
-  transformOpen,
   previewMaskSurface = null,
   pickSurfaceActive = false,
-  onToggleLookDev,
   onToggleTransform,
+  onOpenMeshCleanup,
   onCompareModeChange,
   onChangeTransparencyMode,
   onCommitTransform,
@@ -198,8 +197,6 @@ export const Viewport3D: React.FC<Props> = ({
   onRegisterCaptureRender,
   onOpenCreate,
   onSelectVariant,
-  onRefresh,
-  onError,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -285,8 +282,6 @@ export const Viewport3D: React.FC<Props> = ({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [openMenu, setOpenMenu] = useState<"maps" | "alpha" | "inspector" | null>(null);
   const [dismissedWarnings, setDismissedWarnings] = useState<Record<string, boolean>>({});
-  const [refiningLocal, setRefiningLocal] = useState(false);
-  const [reprocessingProfile, setReprocessingProfile] = useState<string | null>(null);
 
   lookConfigRef.current = lookConfig;
   compareModeRef.current = compareMode;
@@ -1470,12 +1465,31 @@ export const Viewport3D: React.FC<Props> = ({
     };
   }, [draggingSplit]);
 
-  const resetCamera = () => {
+  const resetCamera = useCallback(() => {
     if (!cameraRef.current || !controlsRef.current) return;
     cameraRef.current.position.set(1.35, 0.85, 1.65);
     controlsRef.current.target.set(0, 0, 0);
     controlsRef.current.update();
-  };
+  }, []);
+
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === " " && glbUrl) {
+        e.preventDefault();
+        setTurntable((prev) => !prev);
+      } else if ((e.key === "f" || e.key === "F") && glbUrl) {
+        e.preventDefault();
+        resetCamera();
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [glbUrl, resetCamera]);
 
   const cycleCompareMode = () => {
     if (compareMode === "off") onCompareModeChange("split");
@@ -1499,7 +1513,7 @@ export const Viewport3D: React.FC<Props> = ({
               alt="Reference Cutout"
             />
             <span className="pane-caption">
-              <Eye size={12} /> Reference · {job.source_filename}
+              <Eye size={12} aria-hidden="true" /> Reference · {formatAssetTitle(job)}
             </span>
           </div>
         )}
@@ -1542,6 +1556,22 @@ export const Viewport3D: React.FC<Props> = ({
                   e.stopPropagation();
                   setDraggingSplit(true);
                 }}
+                onKeyDown={(e) => {
+                  const step = e.shiftKey ? 0.01 : 0.05;
+                  if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    setSplitPos((p) => Math.max(0.05, Number((p - step).toFixed(2))));
+                  } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setSplitPos((p) => Math.min(0.95, Number((p + step).toFixed(2))));
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    setSplitPos(0.05);
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    setSplitPos(0.95);
+                  }
+                }}
                 role="slider"
                 aria-label="Before and after look comparison divider"
                 aria-valuemin={5}
@@ -1562,16 +1592,16 @@ export const Viewport3D: React.FC<Props> = ({
 
           {!glbUrl && !loadingGlb && (
             <div className="viewport-placeholder">
-              <Box size={32} className="muted-icon" aria-hidden="true" />
-              <h2>{job ? job.source_filename : "3D Stage Ready"}</h2>
+              <Box size={28} className="muted-icon" aria-hidden="true" />
+              <h2>{job ? formatAssetTitle(job) : "3D Stage Ready"}</h2>
               <p className="muted-sm">
                 {job
                   ? `${job.stage}${job.stage_detail ? ` · ${job.stage_detail}` : ""}`
-                  : "Upload a reference photo in Create to generate your first 3D asset."}
+                  : "Upload a reference photo in Create to generate a 3D asset"}
               </p>
               {!job && onOpenCreate && (
                 <button type="button" className="btn btn-primary btn-sm" onClick={onOpenCreate}>
-                  Create 3D Asset
+                  Open Create
                 </button>
               )}
             </div>
@@ -1773,109 +1803,19 @@ export const Viewport3D: React.FC<Props> = ({
                   <div className="inspector-actions">
                     <div className="popover-divider" />
                     <div className="row-between">
+                      <span className="muted-xs">Planar cleanup &amp; surface profile</span>
                       <button
                         type="button"
                         className="btn btn-secondary btn-xs"
-                        disabled={refiningLocal}
                         onClick={() => {
-                          setRefiningLocal(true);
-                          void studioApi
-                            .refineLocal(job.id)
-                            .then(async () => {
-                              await onRefresh?.();
-                              onSelectVariant?.("refined_hard_surface");
-                            })
-                            .catch((e) => onError?.(e instanceof Error ? e.message : String(e)))
-                            .finally(() => setRefiningLocal(false));
+                          setOpenMenu(null);
+                          if (onOpenMeshCleanup) onOpenMeshCleanup();
+                          else onToggleTransform();
                         }}
                       >
-                        {refiningLocal ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
-                        Refine Hard Surface ($0 GPU)
+                        <SlidersHorizontal size={13} aria-hidden="true" />
+                        <span>Open Mesh Cleanup</span>
                       </button>
-
-                      {job.derivatives?.refined_hard_surface && (
-                        <div className="seg-group" aria-label="Before / After Comparison">
-                          <button
-                            type="button"
-                            className={`seg-btn ${activeVariant === "master" ? "active" : ""}`}
-                            onClick={() => onSelectVariant?.("master")}
-                          >
-                            Before
-                          </button>
-                          <button
-                            type="button"
-                            className={`seg-btn ${
-                              activeVariant === "refined_hard_surface" ? "active" : ""
-                            }`}
-                            onClick={() => onSelectVariant?.("refined_hard_surface")}
-                          >
-                            After
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {job.derivatives?.refined_hard_surface?.comparison && (
-                      <div className="compare-metrics-box">
-                        <div className="kv-row">
-                          <span className="kv-label">Primitives Fitted</span>
-                          <span className="mono-xs">
-                            {job.derivatives.refined_hard_surface.stats?.planes_fitted ?? 0}P ·{" "}
-                            {job.derivatives.refined_hard_surface.stats?.cylinders_fitted ?? 0}C ·{" "}
-                            {job.derivatives.refined_hard_surface.stats?.edge_chains_aligned ?? 0}E
-                          </span>
-                        </div>
-                        <div className="kv-row">
-                          <span className="kv-label">Flatness Δ / p95 Dev</span>
-                          <span className="mono-xs">
-                            {job.derivatives.refined_hard_surface.comparison.deltas.flatness_improvement_deg >= 0
-                              ? "+"
-                              : ""}
-                            {job.derivatives.refined_hard_surface.comparison.deltas.flatness_improvement_deg.toFixed(
-                              3
-                            )}
-                            ° ·{" "}
-                            {(
-                              job.derivatives.refined_hard_surface.comparison.deltas
-                                .p95_surface_distance_ratio * 100
-                            ).toFixed(3)}
-                            %
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="inline-field-row">
-                      <span className="muted-xs">Re-bake (Cached)</span>
-                      <div className="seg-group">
-                        {(["default", "hard_surface", "organic"] as GeometryProfile[]).map((prof) => (
-                          <button
-                            key={prof}
-                            type="button"
-                            className="seg-btn"
-                            disabled={reprocessingProfile !== null}
-                            onClick={() => {
-                              setReprocessingProfile(prof);
-                              void studioApi
-                                .reprocessJob(job.id, { geometry_profile: prof })
-                                .then(async () => {
-                                  await onRefresh?.();
-                                  setOpenMenu(null);
-                                })
-                                .catch((e) => onError?.(e instanceof Error ? e.message : String(e)))
-                                .finally(() => setReprocessingProfile(null));
-                            }}
-                          >
-                            {reprocessingProfile === prof
-                              ? "…"
-                              : prof === "hard_surface"
-                              ? "Hard"
-                              : prof === "organic"
-                              ? "Organic"
-                              : "Default"}
-                          </button>
-                        ))}
-                      </div>
                     </div>
                   </div>
                 )}
@@ -1883,7 +1823,7 @@ export const Viewport3D: React.FC<Props> = ({
             )}
 
             <div className="inspection-toolbar" role="toolbar" aria-label="Viewport Inspection Controls">
-              <div className="toolbar-segment" role="tablist" aria-label="Shading Modes">
+              <div className="toolbar-segment" role="radiogroup" aria-label="Shading Modes">
                 {(
                   [
                     ["pbr", "PBR"],
@@ -1894,31 +1834,39 @@ export const Viewport3D: React.FC<Props> = ({
                   <button
                     key={key}
                     type="button"
-                    className={`vp-btn ${shading === key ? "active" : ""}`}
+                    role="radio"
+                    aria-checked={shading === key}
+                    className={`vp-btn vp-btn-keep-label ${shading === key ? "active" : ""}`}
                     onClick={() => {
                       setShading(key);
                       setOpenMenu(null);
                     }}
                     disabled={!glbUrl}
                   >
-                    {label}
+                    <span>{label}</span>
                   </button>
                 ))}
 
                 <button
                   type="button"
-                  className={`vp-btn ${activeChannelMeta || openMenu === "maps" ? "active" : ""}`}
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === "maps"}
+                  className={`vp-btn vp-btn-keep-label ${activeChannelMeta || openMenu === "maps" ? "active" : ""}`}
                   onClick={() => setOpenMenu((m) => (m === "maps" ? null : "maps"))}
                   disabled={!glbUrl}
+                  title="Inspect PBR texture channels"
                 >
+                  <Layers size={14} aria-hidden="true" />
                   <span>{activeChannelMeta ? activeChannelMeta.label : "Maps"}</span>
-                  <ChevronUp size={12} />
+                  <ChevronUp size={12} aria-hidden="true" />
                 </button>
 
                 {onChangeTransparencyMode && (
                   <button
                     type="button"
-                    className={`vp-btn ${
+                    aria-haspopup="menu"
+                    aria-expanded={openMenu === "alpha"}
+                    className={`vp-btn vp-btn-keep-label ${
                       (isBakedLookVariant()
                         ? bakedAlphaOverride ?? "auto"
                         : lookConfig.materialRefinement.transparencyMode ?? "auto") !== "auto" ||
@@ -1928,8 +1876,9 @@ export const Viewport3D: React.FC<Props> = ({
                     }`}
                     onClick={() => setOpenMenu((m) => (m === "alpha" ? null : "alpha"))}
                     disabled={!glbUrl}
-                    title="Override glTF transparency mode (Auto / Opaque / Mask / Blend)"
+                    title="Override glTF transparency mode"
                   >
+                    <Droplet size={14} aria-hidden="true" />
                     <span>
                       {(isBakedLookVariant()
                         ? bakedAlphaOverride ?? "auto"
@@ -1943,42 +1892,22 @@ export const Viewport3D: React.FC<Props> = ({
                             ? bakedAlphaOverride ?? "auto"
                             : lookConfig.materialRefinement.transparencyMode ?? "auto") === "blend"
                         ? "Blend"
-                        : "Alpha: Auto"}
+                        : "Alpha"}
                     </span>
-                    <ChevronUp size={12} />
+                    <ChevronUp size={12} aria-hidden="true" />
                   </button>
                 )}
               </div>
 
-              <span className="toolbar-divider" />
+              <span className="toolbar-divider" aria-hidden="true" />
 
               <button
                 type="button"
-                className={`vp-btn ${transformOpen ? "active" : ""}`}
-                onClick={onToggleTransform}
-                disabled={!glbUrl}
-                title="Orientation, ground alignment, and transform tools"
-              >
-                <Move3d size={14} aria-hidden="true" />
-                <span>Orientation</span>
-              </button>
-
-              <button
-                type="button"
-                className={`vp-btn ${lookDevOpen ? "active" : ""}`}
-                onClick={onToggleLookDev}
-                title="Open Appearance & Look Development controls"
-              >
-                <SlidersHorizontal size={14} aria-hidden="true" />
-                <span>Appearance</span>
-              </button>
-
-              <button
-                type="button"
+                aria-pressed={compareMode !== "off"}
                 className={`vp-btn ${compareMode !== "off" ? "active" : ""}`}
                 onClick={cycleCompareMode}
                 disabled={!glbUrl}
-                title="Toggle Before / After Look Comparison (Off → Split → Neutral)"
+                title="Compare Before / After (Off → Split → Neutral)"
               >
                 <SplitSquareHorizontal size={14} aria-hidden="true" />
                 <span>
@@ -1992,10 +1921,11 @@ export const Viewport3D: React.FC<Props> = ({
 
               <button
                 type="button"
+                aria-pressed={turntable}
                 className={`vp-btn ${turntable ? "active" : ""}`}
                 onClick={() => setTurntable((t) => !t)}
                 disabled={!glbUrl}
-                title="Auto-turntable"
+                title="Auto-turntable (Space)"
                 aria-label="Toggle auto-turntable"
               >
                 <RotateCw size={14} aria-hidden="true" />
@@ -2003,6 +1933,7 @@ export const Viewport3D: React.FC<Props> = ({
 
               <button
                 type="button"
+                aria-pressed={splitRef}
                 className={`vp-btn ${splitRef ? "active" : ""}`}
                 onClick={() => setSplitRef((s) => !s)}
                 disabled={!job}
@@ -2017,7 +1948,7 @@ export const Viewport3D: React.FC<Props> = ({
                 className="vp-btn"
                 onClick={resetCamera}
                 disabled={!glbUrl}
-                title="Reset camera"
+                title="Reset camera (F)"
                 aria-label="Reset camera"
               >
                 <RefreshCcw size={14} aria-hidden="true" />
@@ -2025,15 +1956,17 @@ export const Viewport3D: React.FC<Props> = ({
 
               {qr && (
                 <>
-                  <span className="toolbar-divider" />
+                  <span className="toolbar-divider" aria-hidden="true" />
                   <button
                     type="button"
-                    className={`vp-btn ${openMenu === "inspector" ? "active" : ""}`}
+                    aria-haspopup="dialog"
+                    aria-expanded={openMenu === "inspector"}
+                    className={`vp-btn vp-btn-keep-label ${openMenu === "inspector" ? "active" : ""}`}
                     onClick={() => setOpenMenu((m) => (m === "inspector" ? null : "inspector"))}
-                    title="Verified Asset Telemetry"
+                    title="Verified asset telemetry"
                   >
-                    <Info size={13} />
-                    <span className="mono-xs">{(qr.final_glb_faces / 1000).toFixed(0)}k</span>
+                    <Info size={14} aria-hidden="true" />
+                    <span className="mono-xs">{(qr.final_glb_faces / 1000).toFixed(1)}k</span>
                   </button>
                 </>
               )}

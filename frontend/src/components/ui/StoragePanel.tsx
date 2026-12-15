@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, HardDrive, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { CheckCircle2, HardDrive, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { studioApi } from "../../api";
 import type { StorageBreakdown, StorageCleanupAction } from "../../types";
 
@@ -87,7 +87,7 @@ export const StoragePanel: React.FC<Props> = ({ onRefresh, onError }) => {
             </div>
             <div className="storage-metric">
               <span className="muted-xs">Safe to Reclaim</span>
-              <strong className={`mono-num ${reclaimableBytes > 0 ? "text-accent" : "text-jade"}`}>
+              <strong className={`mono-num ${reclaimableBytes > 0 ? "text-accent" : "muted-text"}`}>
                 {formatBytes(reclaimableBytes)}
               </strong>
             </div>
@@ -119,49 +119,55 @@ export const StoragePanel: React.FC<Props> = ({ onRefresh, onError }) => {
           </div>
 
           <div className="storage-actions-col">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm full-width"
-              disabled={cleaning !== null || reclaimableBytes === 0}
-              onClick={() =>
-                void runCleanup(
-                  ["temp_exports", "duplicate_hf_cache", "hf_logs", "deduplicate_intermediates"],
-                  "all_safe"
-                )
-              }
-            >
-              {cleaning === "all_safe" ? (
-                <Loader2 size={14} className="spin" />
-              ) : (
-                <Sparkles size={14} />
-              )}
-              <span>
-                {reclaimableBytes > 0
-                  ? `Safe Cleanup (${formatBytes(reclaimableBytes)})`
-                  : "Storage Optimized"}
-              </span>
-            </button>
-
-            <div className="storage-quick-row">
+            {reclaimableBytes > 0 ? (
               <button
                 type="button"
-                className="btn btn-ghost btn-xs"
-                disabled={cleaning !== null || breakdown.reclaimable_breakdown.temp_exports === 0}
-                onClick={() => void runCleanup(["temp_exports"], "temp")}
-              >
-                Temp Exports ({formatBytes(breakdown.reclaimable_breakdown.temp_exports)})
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                disabled={
-                  cleaning !== null || breakdown.reclaimable_breakdown.duplicate_hf_cache === 0
+                className="btn btn-primary btn-sm full-width"
+                disabled={cleaning !== null}
+                onClick={() =>
+                  void runCleanup(
+                    ["temp_exports", "duplicate_hf_cache", "hf_logs", "deduplicate_intermediates"],
+                    "all_safe"
+                  )
                 }
-                onClick={() => void runCleanup(["duplicate_hf_cache"], "hf_dup")}
               >
-                Duplicate Cache ({formatBytes(breakdown.reclaimable_breakdown.duplicate_hf_cache)})
+                {cleaning === "all_safe" ? (
+                  <Loader2 size={14} className="spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 size={14} aria-hidden="true" />
+                )}
+                <span>Safe Cleanup ({formatBytes(reclaimableBytes)})</span>
               </button>
-            </div>
+            ) : (
+              <div className="storage-clean-note">
+                <CheckCircle2 size={14} className="text-ok" aria-hidden="true" />
+                <span>No redundant cache to clean</span>
+              </div>
+            )}
+
+            {(breakdown.reclaimable_breakdown.temp_exports > 0 ||
+              breakdown.reclaimable_breakdown.duplicate_hf_cache > 0) && (
+              <div className="storage-quick-row">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  disabled={cleaning !== null || breakdown.reclaimable_breakdown.temp_exports === 0}
+                  onClick={() => void runCleanup(["temp_exports"], "temp")}
+                >
+                  Temp Exports ({formatBytes(breakdown.reclaimable_breakdown.temp_exports)})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  disabled={
+                    cleaning !== null || breakdown.reclaimable_breakdown.duplicate_hf_cache === 0
+                  }
+                  onClick={() => void runCleanup(["duplicate_hf_cache"], "hf_dup")}
+                >
+                  Duplicate Cache ({formatBytes(breakdown.reclaimable_breakdown.duplicate_hf_cache)})
+                </button>
+              </div>
+            )}
           </div>
 
           {lastResult && (

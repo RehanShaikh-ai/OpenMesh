@@ -17,9 +17,10 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  MoreHorizontal,
+  PackageOpen,
   RotateCcw,
   Search,
-  Sparkles,
   Square,
   Star,
   Trash2,
@@ -27,10 +28,12 @@ import {
 } from "lucide-react";
 import { studioApi } from "../api";
 import type { CollectionRecord, CompareReport, JobRecord, LibraryStorageSummary } from "../types";
+import { formatAssetTitle } from "../utils/assetTitle";
 
 interface Props {
   open: boolean;
   embedded?: boolean;
+  galleryMode?: boolean;
   onClose: () => void;
   jobs: JobRecord[];
   collections: CollectionRecord[];
@@ -38,6 +41,7 @@ interface Props {
   onSelectJob: (jobId: string) => void;
   onSelectVariant: (variant: string) => void;
   onReuseJobSettings: (job: JobRecord) => void;
+  onOpenExport?: (jobId: string) => void;
   onRefresh: () => Promise<void>;
   onError: (msg: string) => void;
 }
@@ -84,7 +88,7 @@ function formatPresetLabel(raw: string): string {
 }
 
 function getJobDisplayName(j: JobRecord): string {
-  return (j.display_name || "").trim() || j.source_filename;
+  return formatAssetTitle(j);
 }
 
 function getJobSizeBytes(j: JobRecord, storage: LibraryStorageSummary | null): number {
@@ -98,6 +102,7 @@ function getJobSizeBytes(j: JobRecord, storage: LibraryStorageSummary | null): n
 export const AssetLibraryDrawer: React.FC<Props> = ({
   open,
   embedded = false,
+  galleryMode = false,
   onClose,
   jobs,
   collections,
@@ -105,12 +110,15 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
   onSelectJob,
   onSelectVariant,
   onReuseJobSettings,
+  onOpenExport,
   onRefresh,
   onError,
 }) => {
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [viewMode, setViewMode] = useState<ViewMode>(galleryMode ? "grid" : "list");
   const [groupVersions, setGroupVersions] = useState(true);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [openMenuJobId, setOpenMenuJobId] = useState<string | null>(null);
+  void onClose;
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<LibraryFilter>("all");
@@ -149,6 +157,24 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
       // Non-fatal
     }
   }, []);
+
+  useEffect(() => {
+    if (!openMenuJobId) return;
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest(".lib-overflow-wrap")) {
+        setOpenMenuJobId(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenuJobId(null);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [openMenuJobId]);
 
   useEffect(() => {
     if (open) {
@@ -417,49 +443,49 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
     const isSelected = Boolean(selectedIds[j.id]);
     const displayName = getJobDisplayName(j);
 
+    const isMenuOpen = openMenuJobId === j.id;
+
     return (
       <div
         key={j.id}
         className={`lib-item ${viewMode === "grid" && !isVersionChild ? "is-grid" : "is-list"} ${
-          selectedJobId === j.id ? "selected" : ""
-        } ${isVersionChild ? "is-child" : ""}`}
-        onClick={() => {
-          onSelectJob(j.id);
-          onSelectVariant("master");
-        }}
+          galleryMode ? "is-gallery-card" : ""
+        } ${selectedJobId === j.id ? "selected" : ""} ${isVersionChild ? "is-child" : ""}`}
       >
         <div className="lib-thumb-wrap">
           {bulkMode && (
             <button
               type="button"
               className="lib-check-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedIds((prev) => ({ ...prev, [j.id]: !prev[j.id] }));
-              }}
+              onClick={() => setSelectedIds((prev) => ({ ...prev, [j.id]: !prev[j.id] }))}
               aria-label={`Select ${displayName}`}
             >
-              {isSelected ? <CheckSquare size={14} className="text-accent" /> : <Square size={14} />}
+              {isSelected ? <CheckSquare size={15} className="text-accent" /> : <Square size={15} />}
             </button>
           )}
-          <img
-            src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}?t=${j.updated_at}`}
-            alt={displayName}
-            className="lib-thumb checkerboard"
-            width={56}
-            height={56}
-          />
+          <button
+            type="button"
+            className="lib-thumb-btn"
+            onClick={() => {
+              onSelectJob(j.id);
+              onSelectVariant("master");
+            }}
+            aria-label={`Open ${displayName} in 3D Stage`}
+          >
+            <img
+              src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}?t=${j.updated_at}`}
+              alt={displayName}
+              className="lib-thumb checkerboard"
+            />
+          </button>
           <button
             type="button"
             className={`lib-fav-btn ${j.is_favorite ? "active" : ""}`}
             title={j.is_favorite ? "Remove favorite" : "Favorite"}
             aria-label={j.is_favorite ? `Remove ${displayName} from favorites` : `Add ${displayName} to favorites`}
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleToggleFavorite(j);
-            }}
+            onClick={() => void handleToggleFavorite(j)}
           >
-            <Star size={11} fill={j.is_favorite ? "currentColor" : "none"} aria-hidden="true" />
+            <Star size={12} fill={j.is_favorite ? "currentColor" : "none"} aria-hidden="true" />
           </button>
         </div>
 
@@ -469,9 +495,9 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
               <input
                 type="text"
                 className="lib-rename-input"
+                aria-label="Rename asset"
                 value={nameDraft}
                 autoFocus
-                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={() => void handleRenameSubmit(j)}
                 onKeyDown={(e) => {
@@ -480,30 +506,34 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                 }}
               />
             ) : (
-              <span
-                className="row-title"
+              <button
+                type="button"
+                className="lib-title-btn"
                 title={displayName}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
+                onClick={() => {
+                  onSelectJob(j.id);
+                  onSelectVariant("master");
+                }}
+                onDoubleClick={() => {
                   setEditingId(j.id);
                   setNameDraft(displayName);
                 }}
               >
                 {displayName}
-              </span>
+              </button>
             )}
 
             <span className="lib-status-icon" title={j.status}>
               {isActiveJob ? (
-                <Loader2 size={12} className="spin text-accent" />
+                <Loader2 size={13} className="spin text-accent" aria-hidden="true" />
               ) : j.status === "COMPLETED" ? (
                 hasWarn ? (
-                  <AlertTriangle size={12} className="text-warn" />
+                  <AlertTriangle size={13} className="text-warn" aria-hidden="true" />
                 ) : (
-                  <CheckCircle2 size={12} className="text-ok" />
+                  <CheckCircle2 size={13} className="text-ok" aria-hidden="true" />
                 )
               ) : (
-                <AlertTriangle size={12} className="text-err" />
+                <AlertTriangle size={13} className="text-err" aria-hidden="true" />
               )}
             </span>
           </div>
@@ -512,7 +542,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             <span>{formatModelLabel(j.model)}</span>
             {" · "}
             {j.status === "COMPLETED" && j.quality_report
-              ? `${(j.quality_report.final_glb_faces / 1000).toFixed(0)}k · ${resVal}${texSz ? ` · ${texSz}` : ""}`
+              ? `${(j.quality_report.final_glb_faces / 1000).toFixed(1)}k · ${resVal}${texSz ? ` · ${texSz}` : ""}`
               : j.status.toLowerCase().replace(/_/g, " ")}
             {bytes > 0 ? <span className="nowrap"> · {formatBytes(bytes)}</span> : ""}
           </div>
@@ -532,118 +562,189 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Compact Per-Asset Action Bar */}
-          <div className="lib-actions" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="btn btn-ghost btn-xxs"
-              title="Rename asset"
-              aria-label={`Rename ${displayName}`}
-              onClick={() => {
-                setEditingId(j.id);
-                setNameDraft(displayName);
-              }}
-            >
-              <Edit3 size={12} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-xxs"
-              title="Reuse generation settings"
-              aria-label={`Reuse settings from ${displayName}`}
-              onClick={() => onReuseJobSettings(j)}
-            >
-              <Copy size={12} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-xxs"
-              title="Retry as new version"
-              aria-label={`Retry ${displayName} as new version`}
-              disabled={busy}
-              onClick={() => void handleRetry(j)}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-            </button>
-
-            {j.status === "COMPLETED" && (
+          {/* Distilled Card Footer: 1-2 primary actions + single ⋯ overflow menu */}
+          <div className="lib-actions">
+            {j.status === "COMPLETED" ? (
               <>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xxs"
-                  title="Compare metrics with previous version or derivative"
-                  aria-label={`Compare mesh metrics for ${displayName}`}
-                  disabled={busy}
-                  onClick={() => void handleCompare(j, siblingForCompare)}
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => {
+                    onSelectJob(j.id);
+                    onSelectVariant("master");
+                  }}
                 >
-                  <GitCompare size={12} aria-hidden="true" />
+                  Open
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xxs"
-                  title="Download Master GLB"
-                  aria-label={`Download Master GLB for ${displayName}`}
-                  onClick={() => handleExportDownload(j)}
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => (onOpenExport ? onOpenExport(j.id) : handleExportDownload(j))}
+                  title="Export or download GLB"
                 >
-                  <Download size={12} aria-hidden="true" />
+                  <PackageOpen size={13} aria-hidden="true" />
+                  <span>Export</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {(isFailed || j.error_message) && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs text-err"
+                    onClick={() => setErrorModalJob(j)}
+                  >
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    <span>Details</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  disabled={busy}
+                  onClick={() => void handleRetry(j)}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>Retry</span>
                 </button>
               </>
             )}
 
-            {(isFailed || j.error_message) && (
+            <div className="lib-overflow-wrap">
               <button
                 type="button"
-                className="btn btn-ghost btn-xxs text-err"
-                title="View error details"
-                aria-label={`View error details for ${displayName}`}
-                onClick={() => setErrorModalJob(j)}
+                className="om-icon-btn"
+                aria-haspopup="menu"
+                aria-expanded={isMenuOpen}
+                aria-label={`More actions for ${displayName}`}
+                title="More actions"
+                onClick={() => setOpenMenuJobId(isMenuOpen ? null : j.id)}
               >
-                <AlertTriangle size={12} aria-hidden="true" />
+                <MoreHorizontal size={15} aria-hidden="true" />
               </button>
-            )}
 
-            {collections.length > 0 && (
-              <select
-                className="lib-col-select"
-                value={j.collection_id || ""}
-                title="Assign collection"
-                aria-label={`Assign collection for ${displayName}`}
-                onChange={(e) => void handleAssignCollection(j, e.target.value)}
-              >
-                <option value="">No col.</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            )}
+              {isMenuOpen && (
+                <div className="lib-overflow-menu" role="menu" aria-label={`Actions for ${displayName}`}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setOpenMenuJobId(null);
+                      setEditingId(j.id);
+                      setNameDraft(displayName);
+                    }}
+                  >
+                    <Edit3 size={13} aria-hidden="true" />
+                    <span>Rename</span>
+                  </button>
 
-            <button
-              type="button"
-              className="btn btn-ghost btn-xxs"
-              title={j.is_archived ? "Unarchive" : "Archive"}
-              aria-label={j.is_archived ? `Unarchive ${displayName}` : `Archive ${displayName}`}
-              onClick={() => void handleToggleArchive(j)}
-            >
-              {j.is_archived ? (
-                <ArchiveRestore size={12} aria-hidden="true" />
-              ) : (
-                <Archive size={12} aria-hidden="true" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setOpenMenuJobId(null);
+                      onReuseJobSettings(j);
+                    }}
+                  >
+                    <Copy size={13} aria-hidden="true" />
+                    <span>Reuse Settings</span>
+                  </button>
+
+                  {j.status === "COMPLETED" && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        onClick={() => {
+                          setOpenMenuJobId(null);
+                          handleExportDownload(j);
+                        }}
+                      >
+                        <Download size={13} aria-hidden="true" />
+                        <span>Download Master</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        disabled={busy}
+                        onClick={() => {
+                          setOpenMenuJobId(null);
+                          void handleCompare(j, siblingForCompare);
+                        }}
+                      >
+                        <GitCompare size={13} aria-hidden="true" />
+                        <span>Compare Metrics</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    disabled={busy}
+                    onClick={() => {
+                      setOpenMenuJobId(null);
+                      void handleRetry(j);
+                    }}
+                  >
+                    <RotateCcw size={13} aria-hidden="true" />
+                    <span>Re-run as New Version</span>
+                  </button>
+
+                  {collections.length > 0 && (
+                    <div className="menu-select-row">
+                      <select
+                        className="select-xs"
+                        value={j.collection_id || ""}
+                        aria-label={`Assign collection for ${displayName}`}
+                        onChange={(e) => {
+                          setOpenMenuJobId(null);
+                          void handleAssignCollection(j, e.target.value);
+                        }}
+                      >
+                        <option value="">No collection</option>
+                        {collections.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setOpenMenuJobId(null);
+                      void handleToggleArchive(j);
+                    }}
+                  >
+                    {j.is_archived ? <ArchiveRestore size={13} aria-hidden="true" /> : <Archive size={13} aria-hidden="true" />}
+                    <span>{j.is_archived ? "Unarchive" : "Archive"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`menu-item ${isActiveJob ? "muted-text" : "text-err"}`}
+                    onClick={() => {
+                      setOpenMenuJobId(null);
+                      requestDeleteJob(j);
+                    }}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    <span>{isActiveJob ? "Protected (Active)" : "Delete"}</span>
+                  </button>
+                </div>
               )}
-            </button>
-
-            <button
-              type="button"
-              className={`btn btn-ghost btn-xxs ${isActiveJob ? "muted-text" : "text-err"}`}
-              title={isActiveJob ? "Active/queued jobs are protected" : "Delete asset"}
-              aria-label={isActiveJob ? `Protected active job ${displayName}` : `Delete ${displayName}`}
-              onClick={() => requestDeleteJob(j)}
-            >
-              <Trash2 size={12} aria-hidden="true" />
-            </button>
+            </div>
           </div>
         </div>
       </div>
@@ -651,99 +752,63 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
   };
 
   return (
-    <div className={embedded ? "embedded-panel-body" : "side-drawer drawer-right drawer-library"} aria-label="Asset Library">
-      <div className={embedded ? "embedded-subtoolbar" : "drawer-header"}>
-        <span className={embedded ? "muted-xs" : "drawer-title"}>
-          {filteredJobs.length} {filteredJobs.length === 1 ? "asset" : "assets"}
-        </span>
-        <div className="inline-actions">
-          <button
-            type="button"
-            className={`icon-btn-xs ${groupVersions ? "text-accent" : ""}`}
-            title="Group asset versions"
-            aria-label="Group asset versions"
-            onClick={() => setGroupVersions((v) => !v)}
-          >
-            <Layers size={14} />
-          </button>
-          <button
-            type="button"
-            className={`icon-btn-xs ${viewMode === "list" ? "text-accent" : ""}`}
-            title="List view"
-            aria-label="List view"
-            onClick={() => setViewMode("list")}
-          >
-            <List size={14} />
-          </button>
-          <button
-            type="button"
-            className={`icon-btn-xs ${viewMode === "grid" ? "text-accent" : ""}`}
-            title="Grid view"
-            aria-label="Grid view"
-            onClick={() => setViewMode("grid")}
-          >
-            <LayoutGrid size={14} />
-          </button>
-          {!embedded && (
-            <button type="button" className="icon-btn-xs" onClick={onClose} aria-label="Close Library drawer">
-              <X size={15} />
-            </button>
-          )}
-        </div>
-      </div>
+    <div
+      className={embedded ? `embedded-panel-body ${galleryMode ? "is-gallery-workspace" : ""}` : "side-drawer drawer-right drawer-library"}
+      aria-label="Asset Library"
+    >
+      {/* Consolidated 2-Group Gallery Toolbar */}
+      <div className="lib-toolbar-unified">
+        <div className="lib-toolbar-group">
+          <span className="mono-xs muted-text nowrap">
+            {filteredJobs.length} {filteredJobs.length === 1 ? "asset" : "assets"}
+          </span>
 
-      {/* Controls: Search, Filter Pills, Collections, Sort & Bulk */}
-      <div className="lib-toolbar">
-        <div className="lib-search-row">
           <div className="lib-search-box">
-            <Search size={12} className="muted-icon" />
+            <Search size={14} className="muted-icon" aria-hidden="true" />
             <input
               type="text"
-              placeholder="Search assets, models, presets…"
+              aria-label="Search assets"
+              placeholder="Search assets"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
             {search && (
-              <button type="button" className="icon-btn-xxs" onClick={() => setSearch("")}>
-                <X size={11} />
+              <button
+                type="button"
+                className="om-icon-btn"
+                aria-label="Clear asset search"
+                onClick={() => setSearch("")}
+              >
+                <X size={12} aria-hidden="true" />
               </button>
             )}
           </div>
-          <button
-            type="button"
-            className={`btn btn-ghost btn-xs ${bulkMode ? "active" : ""}`}
-            onClick={() => {
-              setBulkMode((v) => !v);
-              setSelectedIds({});
-            }}
-            title="Bulk selection"
-          >
-            <CheckSquare size={12} />
-          </button>
+
+          <div className="lib-filter-pills" role="tablist" aria-label="Filter assets by status">
+            {(
+              [
+                ["all", "All"],
+                ["completed", "Ready"],
+                ["favorites", "Favorites"],
+                ["failed", "Failed"],
+                ["archived", "Archived"],
+              ] as Array<[LibraryFilter, string]>
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={filter === k}
+                className={`seg-btn ${filter === k ? "active" : ""}`}
+                onClick={() => setFilter(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="lib-filter-pills">
-          {(
-            [
-              ["all", "All"],
-              ["completed", "Ready"],
-              ["favorites", "Favs"],
-              ["failed", "Failed"],
-              ["archived", "Archived"],
-            ] as Array<[LibraryFilter, string]>
-          ).map(([k, lbl]) => (
-            <button
-              key={k}
-              type="button"
-              className={`seg-btn ${filter === k ? "active" : ""}`}
-              onClick={() => setFilter(k)}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-
-        <div className="lib-sort-row">
+        <div className="lib-toolbar-group">
           <select
             className="select-xs"
             value={collectionFilter}
@@ -761,18 +826,20 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
 
           <button
             type="button"
-            className="btn btn-ghost btn-xs"
+            className="om-icon-btn"
             title="New collection"
+            aria-label="New collection"
             onClick={() => setNewColOpen((v) => !v)}
           >
-            <FolderPlus size={12} />
+            <FolderPlus size={15} aria-hidden="true" />
           </button>
 
           {collectionFilter !== "all" && collectionFilter !== "unassigned" && (
             <button
               type="button"
-              className="btn btn-ghost btn-xs text-err"
+              className="om-icon-btn text-err"
               title="Delete active collection"
+              aria-label="Delete active collection"
               onClick={() => {
                 const col = collectionMap.get(collectionFilter);
                 if (!col) return;
@@ -787,7 +854,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                 });
               }}
             >
-              <Trash2 size={11} />
+              <Trash2 size={14} aria-hidden="true" />
             </button>
           )}
 
@@ -803,6 +870,53 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             <option value="faces">Faces</option>
             <option value="size">Size</option>
           </select>
+
+          <button
+            type="button"
+            className={`om-icon-btn ${groupVersions ? "is-active" : ""}`}
+            title="Group asset versions"
+            aria-pressed={groupVersions}
+            aria-label="Group asset versions"
+            onClick={() => setGroupVersions((v) => !v)}
+          >
+            <Layers size={15} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`om-icon-btn ${viewMode === "grid" ? "is-active" : ""}`}
+            title="Gallery grid view"
+            aria-pressed={viewMode === "grid"}
+            aria-label="Gallery grid view"
+            onClick={() => setViewMode("grid")}
+          >
+            <LayoutGrid size={15} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`om-icon-btn ${viewMode === "list" ? "is-active" : ""}`}
+            title="List view"
+            aria-pressed={viewMode === "list"}
+            aria-label="List view"
+            onClick={() => setViewMode("list")}
+          >
+            <List size={15} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`om-icon-btn ${bulkMode ? "is-active" : ""}`}
+            onClick={() => {
+              setBulkMode((v) => !v);
+              setSelectedIds({});
+            }}
+            aria-pressed={bulkMode}
+            title="Bulk selection"
+            aria-label="Bulk selection"
+          >
+            <CheckSquare size={15} aria-hidden="true" />
+          </button>
         </div>
 
         {newColOpen && (
@@ -935,8 +1049,8 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
               onClick={requestCleanupFailed}
               title="Remove failed & cancelled jobs (active jobs are protected)"
             >
-              <Sparkles size={11} /> Clean {storage.failed_cancelled_count} failed (
-              {formatBytes(storage.failed_cancelled_bytes)})
+              <Trash2 size={13} aria-hidden="true" />
+              <span>Clean {storage.failed_cancelled_count} failed ({formatBytes(storage.failed_cancelled_bytes)})</span>
             </button>
           )}
         </div>
