@@ -9,6 +9,7 @@ import {
   Dices,
   Download,
   Edit3,
+  FolderUp,
   ImagePlus,
   Loader2,
   Play,
@@ -32,7 +33,10 @@ import {
 import { MultiviewSetupPanel, type StagedMvFiles } from "./MultiviewSetupPanel";
 import {
   type AlphaMode,
+  type AutoPostprocessConfig,
   type BgMode,
+  type CollectionRecord,
+  type ExportPresetOption,
   type GenerationParams,
   type GenerationPresetRecord,
   type GeometryProfile,
@@ -46,6 +50,8 @@ interface Props {
   onClose: () => void;
   jobs: JobRecord[];
   runtime: RuntimeState;
+  collections?: CollectionRecord[];
+  exportPresets?: ExportPresetOption[];
   activeReviewJob: JobRecord | null;
   model: ModelId;
   params: GenerationParams;
@@ -71,6 +77,8 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   onClose,
   jobs,
   runtime,
+  collections = [],
+  exportPresets = [],
   activeReviewJob,
   model,
   params,
@@ -89,6 +97,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   onError,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const importPresetRef = useRef<HTMLInputElement | null>(null);
   const [bgMode, setBgMode] = useState<BgMode>("auto");
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -96,6 +105,13 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   const [uploading, setUploading] = useState(false);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [mvFiles, setMvFiles] = useState<StagedMvFiles>({});
+
+  // Batch & Pipeline Overlap Options
+  const [autoApproveBatch, setAutoApproveBatch] = useState(false);
+  const [autoRefineHardSurface, setAutoRefineHardSurface] = useState(false);
+  const [autoExportKeys, setAutoExportKeys] = useState<string[]>([]);
+  const [batchCollectionId, setBatchCollectionId] = useState<string>("");
+  const [expandedOverrideJobId, setExpandedOverrideJobId] = useState<string | null>(null);
 
   const [presetActionMode, setPresetActionMode] = useState<"save_as" | "rename" | null>(null);
   const [presetNameDraft, setPresetNameDraft] = useState("");
@@ -269,6 +285,11 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
     }
   };
 
+  const buildAutoPostprocess = (): AutoPostprocessConfig => ({
+    refine_hard_surface: autoRefineHardSurface,
+    export_presets: autoExportKeys,
+  });
+
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     if (model === "pixal3d_multiview") {
@@ -276,10 +297,28 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
+    const imageFiles = Array.from(files).filter((f) =>
+      /\.(png|jpe?g|webp)$/i.test(f.name) || f.type.startsWith("image/")
+    );
+    if (imageFiles.length === 0) {
+      onError("No supported PNG/JPEG/WEBP images found in selection.");
+      return;
+    }
     setUploading(true);
     try {
-      for (const f of Array.from(files)) {
-        const created = await studioApi.uploadImage(f, model, bgMode, effectiveParams());
+      const pp = buildAutoPostprocess();
+      if (imageFiles.length > 1 || autoApproveBatch || autoRefineHardSurface || autoExportKeys.length > 0 || batchCollectionId) {
+        const res = await studioApi.batchUploadImages(imageFiles, {
+          model,
+          bgMode,
+          params: effectiveParams(),
+          autoPostprocess: pp,
+          collectionId: batchCollectionId || null,
+          autoApprove: autoApproveBatch,
+        });
+        if (res.jobs[0]) onSelectJob(res.jobs[0].id);
+      } else {
+        const created = await studioApi.uploadImage(imageFiles[0], model, bgMode, effectiveParams());
         onSelectJob(created.id);
       }
       await onRefresh();
@@ -288,6 +327,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      if (folderInputRef.current) folderInputRef.current.value = "";
     }
   };
 
@@ -327,16 +367,63 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   const handleApproveAndQueue = async (job: JobRecord, alsoConnectL4 = false) => {
     setBusyJobId(job.id);
     try {
-      const nextP = effectiveParams();
-      await studioApi.enqueueJob(job.id, model, nextP);
+      const nextP = { ...effectiveParams(), ...(job.params || {}) };
+      const effModel = job.model || model;
+      const pp = buildAutoPostprocess();
+      const mergedPp = { ...pp, ...(job.auto_postprocess || {}) };
+      await studioApi.enqueueJob(job.id, effModel, nextP, mergedPp);
       if (alsoConnectL4 && runtime.status === "DISCONNECTED") {
-        await studioApi.connectRuntime("L4");
+        await studioApi.connectPool({ gpu_type: "L4" });
       }
       await onRefresh();
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyJobId(null);
+    }
+  };
+
+  const handleBulkApproveAll = async () => {
+    const waitingIds = jobs
+      .filter((j) => j.status === "AWAITING_CUTOUT_APPROVAL")
+      .map((j) => j.id);
+    if (waitingIds.length === 0) return;
+    setUploading(true);
+    try {
+      await studioApi.batchApproveJobs({
+        job_ids: waitingIds,
+        shared_params: effectiveParams(),
+        shared_auto_postprocess: buildAutoPostprocess(),
+      });
+      await onRefresh();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleResumeCheckpoint = async (jobId: string) => {
+    setBusyJobId(jobId);
+    try {
+      await studioApi.resumeJobCheckpoint(jobId);
+      await onRefresh();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleOverrideChange = async (
+    jobId: string,
+    patch: { model?: ModelId; params?: Partial<GenerationParams>; auto_postprocess?: AutoPostprocessConfig }
+  ) => {
+    try {
+      await studioApi.updateJobOverrides(jobId, patch);
+      await onRefresh();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -406,10 +493,90 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 ? mvFiles.front
                   ? `Front: ${mvFiles.front.name}`
                   : "Select Front view (then optional Left/Back/Right)"
-                : "Drop image or click to upload"}
+                : "Drop image(s) or click to upload"}
             </div>
             <div className="muted-xs">Local CPU BiRefNet ($0 GPU). Transparent PNGs preserved.</div>
           </div>
+
+          {model !== "pixal3d_multiview" && (
+            <div className="batch-import-controls">
+              <input
+                ref={folderInputRef}
+                type="file"
+                // @ts-expect-error non-standard folder selection attribute
+                webkitdirectory=""
+                multiple
+                hidden
+                onChange={(e) => void handleFiles(e.target.files)}
+              />
+              <div className="batch-btn-row">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  disabled={uploading}
+                  onClick={() => folderInputRef.current?.click()}
+                >
+                  <FolderUp size={12} /> Import Folder
+                </button>
+                {collections.length > 0 && (
+                  <select
+                    className="select-xs"
+                    value={batchCollectionId}
+                    onChange={(e) => setBatchCollectionId(e.target.value)}
+                    aria-label="Target batch collection"
+                  >
+                    <option value="">No Collection</option>
+                    {collections.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={autoApproveBatch}
+                  onChange={(e) => setAutoApproveBatch(e.target.checked)}
+                />
+                <span>Auto-queue after CPU cutout (overlaps with GPU)</span>
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={autoRefineHardSurface}
+                  onChange={(e) => setAutoRefineHardSurface(e.target.checked)}
+                />
+                <span>Auto hard-surface local refine on completion</span>
+              </label>
+
+              {exportPresets.length > 0 && (
+                <div className="auto-export-chips">
+                  <span className="muted-xs">Auto-export:</span>
+                  {exportPresets.map((ep) => {
+                    const active = autoExportKeys.includes(ep.key);
+                    return (
+                      <button
+                        key={ep.key}
+                        type="button"
+                        className={`chip-xs ${active ? "is-active" : ""}`}
+                        onClick={() =>
+                          setAutoExportKeys((prev) =>
+                            prev.includes(ep.key) ? prev.filter((k) => k !== ep.key) : [...prev, ep.key]
+                          )
+                        }
+                      >
+                        {ep.label.split(" ")[0]}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {model === "pixal3d_multiview" && (
             <MultiviewSetupPanel
@@ -1157,49 +1324,174 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
         <section className="drawer-section">
           <div className="row-between">
             <span className="section-heading">Queue ({pendingOrActiveQueue.length})</span>
-            {runtime.loaded_models.length > 0 && (
-              <span className="mono-xs muted-text">Warm: {runtime.loaded_models.join(", ")}</span>
-            )}
+            <div className="inline-actions">
+              {jobs.filter((j) => j.status === "AWAITING_CUTOUT_APPROVAL").length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-xs"
+                  disabled={uploading}
+                  onClick={() => void handleBulkApproveAll()}
+                >
+                  <Play size={11} /> Approve All ({jobs.filter((j) => j.status === "AWAITING_CUTOUT_APPROVAL").length})
+                </button>
+              )}
+              {runtime.loaded_models.length > 0 && (
+                <span className="mono-xs muted-text">Warm: {runtime.loaded_models.join(", ")}</span>
+              )}
+            </div>
           </div>
 
           {pendingOrActiveQueue.length === 0 ? (
             <div className="muted-xs">No active or queued jobs.</div>
           ) : (
             <div className="flat-list">
-              {pendingOrActiveQueue.map((j) => (
-                <div
-                  key={j.id}
-                  className={`flat-row ${activeReviewJob?.id === j.id ? "selected" : ""}`}
-                  onClick={() => onSelectJob(j.id)}
-                >
-                  <img
-                    src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}`}
-                    alt={j.source_filename}
-                    className="row-thumb checkerboard"
-                  />
-                  <div className="row-meta">
-                    <div className="row-title">{j.source_filename}</div>
-                    <div className="muted-xs">
-                      {j.model.toUpperCase()} · {j.stage}
-                    </div>
-                  </div>
-                  {["AWAITING_CUTOUT_APPROVAL", "QUEUED", "PREPARING_MODELS", "RUNNING"].includes(
-                    j.status
-                  ) && (
-                    <button
-                      type="button"
-                      className="icon-btn-xs"
-                      title="Cancel job"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleCancel(j.id);
-                      }}
+              {pendingOrActiveQueue.map((j) => {
+                const cpStages = Object.keys(j.checkpoint_manifest || {});
+                const isOverrideOpen = expandedOverrideJobId === j.id;
+                const canOverride = ["AWAITING_CUTOUT_APPROVAL", "QUEUED"].includes(j.status);
+                return (
+                  <div key={j.id} className="queue-item-wrap">
+                    <div
+                      className={`flat-row ${activeReviewJob?.id === j.id ? "selected" : ""}`}
+                      onClick={() => onSelectJob(j.id)}
                     >
-                      <XCircle size={14} />
-                    </button>
-                  )}
-                </div>
-              ))}
+                      <img
+                        src={`/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}`}
+                        alt={j.source_filename}
+                        className="row-thumb checkerboard"
+                      />
+                      <div className="row-meta">
+                        <div className="row-title">
+                          {j.source_filename}
+                          {j.assigned_worker_id && (
+                            <span className="worker-tag-xs">
+                              {j.assigned_worker_id.replace("worker-", "W")}
+                            </span>
+                          )}
+                          {cpStages.length > 0 && (
+                            <span className="cp-tag-xs" title={`Synced checkpoints: ${cpStages.join(", ")}`}>
+                              CP:{cpStages.length}
+                            </span>
+                          )}
+                        </div>
+                        <div className="muted-xs">
+                          {j.model.toUpperCase()} · {j.stage}
+                        </div>
+                      </div>
+                      {canOverride && (
+                        <button
+                          type="button"
+                          className="icon-btn-xs"
+                          title="Per-job overrides"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedOverrideJobId(isOverrideOpen ? null : j.id);
+                          }}
+                        >
+                          <SlidersHorizontal size={12} />
+                        </button>
+                      )}
+                      {["AWAITING_CUTOUT_APPROVAL", "QUEUED", "PREPARING_MODELS", "RUNNING"].includes(
+                        j.status
+                      ) && (
+                        <button
+                          type="button"
+                          className="icon-btn-xs"
+                          title="Cancel job"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleCancel(j.id);
+                          }}
+                        >
+                          <XCircle size={14} />
+                        </button>
+                      )}
+                    </div>
+                    {isOverrideOpen && canOverride && (
+                      <div className="job-override-box">
+                        <div className="form-grid-2">
+                          <label>
+                            <span>Model</span>
+                            <select
+                              className="select-xs"
+                              value={j.model}
+                              onChange={(e) =>
+                                void handleOverrideChange(j.id, { model: e.target.value as ModelId })
+                              }
+                            >
+                              <option value="pixal3d">Pixal3D</option>
+                              <option value="trellis2">TRELLIS.2</option>
+                            </select>
+                          </label>
+                          <label>
+                            <span>Profile</span>
+                            <select
+                              className="select-xs"
+                              value={(j.params?.geometry_profile as GeometryProfile) || "default"}
+                              onChange={(e) =>
+                                void handleOverrideChange(j.id, {
+                                  params: { geometry_profile: e.target.value as GeometryProfile },
+                                })
+                              }
+                            >
+                              <option value="default">Default</option>
+                              <option value="hard_surface">Hard Surface</option>
+                              <option value="organic">Organic</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(j.auto_postprocess?.refine_hard_surface)}
+                            onChange={(e) =>
+                              void handleOverrideChange(j.id, {
+                                auto_postprocess: { refine_hard_surface: e.target.checked },
+                              })
+                            }
+                          />
+                          <span>Auto hard-surface refine</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {jobs.some(
+            (j) =>
+              ["FAILED", "FAILED_OOM", "CANCELLED"].includes(j.status) &&
+              Object.keys(j.checkpoint_manifest || {}).length > 0
+          ) && (
+            <div className="resumable-jobs-box">
+              <div className="popover-sublabel">Resumable Interrupted Jobs</div>
+              {jobs
+                .filter(
+                  (j) =>
+                    ["FAILED", "FAILED_OOM", "CANCELLED"].includes(j.status) &&
+                    Object.keys(j.checkpoint_manifest || {}).length > 0
+                )
+                .slice(0, 5)
+                .map((j) => {
+                  const stages = Object.keys(j.checkpoint_manifest || {});
+                  return (
+                    <div key={j.id} className="kv-row">
+                      <span className="muted-xs">
+                        {j.source_filename} ({stages[stages.length - 1]})
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        disabled={busyJobId === j.id}
+                        onClick={() => void handleResumeCheckpoint(j.id)}
+                      >
+                        <Play size={11} /> Resume
+                      </button>
+                    </div>
+                  );
+                })}
             </div>
           )}
         </section>

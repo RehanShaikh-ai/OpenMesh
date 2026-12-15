@@ -1,14 +1,17 @@
 import type { LookConfig, LookPresetRecord, MaterialRefinePayload } from "./lookdev/types";
 import type {
+  AutoPostprocessConfig,
   BgMode,
   BootstrapPayload,
   CanonicalViewSlot,
   CollectionRecord,
   CompareReport,
+  ExecutionMode,
   GenerationParams,
   GenerationPresetRecord,
   GoogleAuthStatus,
   GpuType,
+  IntermediateCacheSummary,
   JobEventLog,
   JobRecord,
   JobTransformState,
@@ -20,6 +23,7 @@ import type {
   StudioSettings,
   TransformConfig,
   TurnaroundLayout,
+  WorkerState,
 } from "./types";
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -84,6 +88,35 @@ export const studioApi = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  resetCuTracking: () =>
+    apiJson<StudioSettings>("/api/settings/reset-cu-tracking", {
+      method: "POST",
+    }),
+
+  listWorkers: () =>
+    apiJson<{ workers: WorkerState[]; runtime: RuntimeState }>("/api/workers"),
+  connectPool: (payload: { mode?: ExecutionMode; target_workers?: number; gpu_type?: GpuType }) =>
+    apiJson<{ runtime: RuntimeState; workers: WorkerState[] }>("/api/workers/connect-pool", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  disconnectAllWorkers: () =>
+    apiJson<{ runtime: RuntimeState; workers: WorkerState[] }>("/api/workers/disconnect-all", {
+      method: "POST",
+    }),
+  connectWorker: (workerId: string, gpuType?: GpuType) =>
+    apiJson<{ worker: WorkerState; runtime: RuntimeState }>(`/api/workers/${workerId}/connect`, {
+      method: "POST",
+      body: JSON.stringify(gpuType ? { gpu_type: gpuType } : {}),
+    }),
+  disconnectWorker: (workerId: string) =>
+    apiJson<{ worker: WorkerState; runtime: RuntimeState }>(`/api/workers/${workerId}/disconnect`, {
+      method: "POST",
+    }),
+  reconnectWorker: (workerId: string) =>
+    apiJson<{ worker: WorkerState; runtime: RuntimeState }>(`/api/workers/${workerId}/reconnect`, {
+      method: "POST",
+    }),
 
   uploadImage: (file: File, model: ModelId, bgMode: BgMode, params: GenerationParams) => {
     const fd = new FormData();
@@ -139,10 +172,91 @@ export const studioApi = {
       body: JSON.stringify({ bg_mode: bgMode }),
     }),
 
-  enqueueJob: (jobId: string, model: ModelId, params: GenerationParams) =>
+  enqueueJob: (
+    jobId: string,
+    model: ModelId,
+    params: GenerationParams,
+    autoPostprocess?: AutoPostprocessConfig
+  ) =>
     apiJson<JobRecord>(`/api/jobs/${jobId}/enqueue`, {
       method: "POST",
-      body: JSON.stringify({ model, params }),
+      body: JSON.stringify({ model, params, auto_postprocess: autoPostprocess }),
+    }),
+
+  batchUploadImages: (
+    files: File[],
+    options: {
+      model: ModelId;
+      bgMode: BgMode;
+      params: GenerationParams;
+      autoPostprocess?: AutoPostprocessConfig;
+      batchName?: string;
+      collectionId?: string | null;
+      autoApprove?: boolean;
+    }
+  ) => {
+    const fd = new FormData();
+    for (const f of files) {
+      fd.append("files", f);
+    }
+    fd.append("model", options.model);
+    fd.append("bg_mode", options.bgMode);
+    fd.append("params_json", JSON.stringify(options.params));
+    fd.append("auto_postprocess_json", JSON.stringify(options.autoPostprocess || {}));
+    if (options.batchName) fd.append("batch_name", options.batchName);
+    if (options.collectionId) fd.append("collection_id", options.collectionId);
+    fd.append("auto_approve", options.autoApprove ? "true" : "false");
+    return apiJson<{ batch_id: string; batch_name: string; count: number; auto_approve: boolean; jobs: JobRecord[] }>(
+      "/api/jobs/batch-upload",
+      { method: "POST", body: fd }
+    );
+  },
+
+  batchApproveJobs: (payload: {
+    job_ids: string[];
+    shared_model?: ModelId;
+    shared_params?: Partial<GenerationParams>;
+    shared_auto_postprocess?: AutoPostprocessConfig;
+    per_job_overrides?: Record<string, { model?: ModelId; params?: Partial<GenerationParams>; auto_postprocess?: AutoPostprocessConfig }>;
+  }) =>
+    apiJson<{ enqueued: JobRecord[]; skipped: Array<{ job_id: string; reason: string }>; count: number }>(
+      "/api/jobs/batch-approve",
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+
+  updateJobOverrides: (
+    jobId: string,
+    payload: { model?: ModelId; params?: Partial<GenerationParams>; auto_postprocess?: AutoPostprocessConfig }
+  ) =>
+    apiJson<JobRecord>(`/api/jobs/${jobId}/overrides`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  resumeJobCheckpoint: (jobId: string, forceStage?: string) =>
+    apiJson<JobRecord>(`/api/jobs/${jobId}/resume`, {
+      method: "POST",
+      body: JSON.stringify(forceStage ? { force_stage: forceStage } : {}),
+    }),
+
+  getIntermediateCache: () => apiJson<IntermediateCacheSummary>("/api/cache/intermediates"),
+
+  cleanupIntermediateCache: (payload?: {
+    mode?: "expired" | "lru_to_budget" | "all" | "job";
+    retention_days?: number;
+    max_cache_gb?: number;
+    job_id?: string;
+    keep_stage4_only?: boolean;
+  }) =>
+    apiJson<{
+      mode: string;
+      reclaimed_bytes: number;
+      deleted_files: number;
+      deleted_jobs: string[];
+      summary: IntermediateCacheSummary;
+    }>("/api/cache/intermediates/cleanup", {
+      method: "POST",
+      body: JSON.stringify(payload || { mode: "expired" }),
     }),
 
   cancelJob: (jobId: string) =>

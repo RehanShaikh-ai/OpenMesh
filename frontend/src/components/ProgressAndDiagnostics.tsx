@@ -1,15 +1,26 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, Play, X } from "lucide-react";
 import { studioApi } from "../api";
-import type { JobEventLog, JobRecord, RuntimeState, StudioSettings } from "../types";
+import type {
+  IntermediateCacheSummary,
+  JobEventLog,
+  JobRecord,
+  RuntimeState,
+  StudioSettings,
+  WorkerState,
+} from "../types";
 
 interface Props {
   open: boolean;
   onClose: () => void;
   job: JobRecord | null;
+  jobs?: JobRecord[];
   runtime: RuntimeState;
+  workers?: WorkerState[];
+  intermediateCache?: IntermediateCacheSummary;
   settings: StudioSettings;
   onRetryJob: (job: JobRecord) => void;
+  onRefresh?: () => Promise<void>;
 }
 
 function formatDuration(seconds: number): string {
@@ -32,18 +43,31 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
   open,
   onClose,
   job,
+  jobs = [],
   runtime,
+  workers = [],
+  intermediateCache,
   settings,
   onRetryJob,
+  onRefresh,
 }) => {
   const [logs, setLogs] = useState<JobEventLog[]>([]);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
+  const [selectedWorkerTab, setSelectedWorkerTab] = useState<string>("all");
   const stepTimingRef = useRef<{ stage: string; firstStep: number; firstTs: number } | null>(null);
 
+  const selectedWorker =
+    selectedWorkerTab !== "all" ? workers.find((w) => w.worker_id === selectedWorkerTab) || null : null;
+  const workerJob =
+    selectedWorker?.active_job_id
+      ? jobs.find((j) => j.id === selectedWorker.active_job_id) || job
+      : job;
+  const displayJob = selectedWorkerTab === "all" ? job : workerJob;
+
   const isRunning =
-    job !== null &&
-    ["PREPARING_MODELS", "RUNNING", "TRANSFERRING_GLB", "VALIDATING"].includes(job.status);
+    displayJob !== null &&
+    ["PREPARING_MODELS", "RUNNING", "TRANSFERRING_GLB", "VALIDATING"].includes(displayJob.status);
 
   useEffect(() => {
     if (!isRunning) return;
@@ -52,26 +76,26 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
   }, [isRunning]);
 
   useEffect(() => {
-    if (!job || job.sampler_step === null || !job.sampler_total_steps) {
+    if (!displayJob || displayJob.sampler_step === null || !displayJob.sampler_total_steps) {
       stepTimingRef.current = null;
       return;
     }
     const cur = stepTimingRef.current;
-    if (!cur || cur.stage !== job.stage || job.sampler_step < cur.firstStep) {
+    if (!cur || cur.stage !== displayJob.stage || displayJob.sampler_step < cur.firstStep) {
       stepTimingRef.current = {
-        stage: job.stage,
-        firstStep: job.sampler_step,
+        stage: displayJob.stage,
+        firstStep: displayJob.sampler_step,
         firstTs: Date.now() / 1000,
       };
     }
-  }, [job?.stage, job?.sampler_step, job?.sampler_total_steps]);
+  }, [displayJob?.stage, displayJob?.sampler_step, displayJob?.sampler_total_steps]);
 
   useEffect(() => {
-    if (!open || !job) return;
+    if (!open || !displayJob) return;
     let active = true;
     const load = async () => {
       try {
-        const res = await studioApi.getJobLogs(job.id);
+        const res = await studioApi.getJobLogs(displayJob.id);
         if (active) setLogs(res.events);
       } catch {
         // ignore transient poll error
@@ -83,74 +107,102 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
       active = false;
       window.clearInterval(id);
     };
-  }, [open, job?.id, job?.updated_at]);
+  }, [open, displayJob?.id, displayJob?.updated_at]);
 
   if (!open) return null;
 
   let measuredEtaSec: number | null = null;
-  if (job) {
+  if (displayJob) {
     if (
-      job.sampler_step !== null &&
-      job.sampler_total_steps !== null &&
-      job.sampler_total_steps > 0
+      displayJob.sampler_step !== null &&
+      displayJob.sampler_total_steps !== null &&
+      displayJob.sampler_total_steps > 0
     ) {
       const st = stepTimingRef.current;
-      if (st && st.stage === job.stage && job.sampler_step - st.firstStep >= 2) {
+      if (st && st.stage === displayJob.stage && displayJob.sampler_step - st.firstStep >= 2) {
         const dt = Date.now() / 1000 - st.firstTs;
-        const secPerStep = dt / (job.sampler_step - st.firstStep);
-        const remSteps = Math.max(0, job.sampler_total_steps - job.sampler_step);
+        const secPerStep = dt / (displayJob.sampler_step - st.firstStep);
+        const remSteps = Math.max(0, displayJob.sampler_total_steps - displayJob.sampler_step);
         if (secPerStep > 0 && isFinite(secPerStep)) {
           measuredEtaSec = remSteps * secPerStep;
         }
       }
     } else if (
-      job.transfer_bytes_done !== null &&
-      job.transfer_bytes_total !== null &&
-      job.transfer_bytes_total > 0 &&
-      ["PREPARING_MODELS", "TRANSFERRING_GLB"].includes(job.status) &&
-      job.transfer_speed_mbps &&
-      job.transfer_speed_mbps > 0.05
+      displayJob.transfer_bytes_done !== null &&
+      displayJob.transfer_bytes_total !== null &&
+      displayJob.transfer_bytes_total > 0 &&
+      ["PREPARING_MODELS", "TRANSFERRING_GLB"].includes(displayJob.status) &&
+      displayJob.transfer_speed_mbps &&
+      displayJob.transfer_speed_mbps > 0.05
     ) {
-      const remBytes = Math.max(0, job.transfer_bytes_total - job.transfer_bytes_done);
-      measuredEtaSec = remBytes / 1_000_000 / job.transfer_speed_mbps;
+      const remBytes = Math.max(0, displayJob.transfer_bytes_total - displayJob.transfer_bytes_done);
+      measuredEtaSec = remBytes / 1_000_000 / displayJob.transfer_speed_mbps;
     }
   }
 
   const elapsedSec =
-    job && !isRunning && typeof job.metrics?.total_elapsed_seconds === "number"
-      ? job.metrics.total_elapsed_seconds
-      : job && job.started_at
-      ? (job.completed_at || nowSec) - job.started_at
+    displayJob && !isRunning && typeof displayJob.metrics?.total_elapsed_seconds === "number"
+      ? displayJob.metrics.total_elapsed_seconds
+      : displayJob && displayJob.started_at
+      ? (displayJob.completed_at || nowSec) - displayJob.started_at
       : null;
 
   const issueText =
-    job && (job.status === "FAILED" || job.status === "FAILED_OOM")
-      ? job.error_message || runtime.last_error
-      : runtime.last_error;
-  const issueKey = issueText ? `${job?.id || "rt"}:${issueText}` : null;
+    displayJob && (displayJob.status === "FAILED" || displayJob.status === "FAILED_OOM")
+      ? displayJob.error_message || selectedWorker?.last_error || runtime.last_error
+      : selectedWorker?.last_error || runtime.last_error;
+  const issueKey = issueText ? `${displayJob?.id || "rt"}:${issueText}` : null;
+  const hasCheckpoints = Boolean(displayJob && Object.keys(displayJob.checkpoint_manifest || {}).length > 0);
 
   return (
     <section className="bottom-drawer" aria-label="Runtime Diagnostics">
       <div className="drawer-header">
         <div className="row-gap">
           <span className="drawer-title">
-            {job ? `${job.model.toUpperCase()} · ${job.stage}` : runtime.status_detail || "Diagnostics"}
+            {displayJob
+              ? `${displayJob.model.toUpperCase()} · ${displayJob.stage}`
+              : selectedWorker?.status_detail || runtime.status_detail || "Diagnostics"}
           </span>
-          {job?.stage_detail && <span className="muted-xs">{job.stage_detail}</span>}
+          {workers.length > 0 && (
+            <div className="segmented-sm" role="tablist" aria-label="Worker Diagnostics Filter">
+              <button
+                type="button"
+                className={`seg-btn-sm ${selectedWorkerTab === "all" ? "is-active" : ""}`}
+                onClick={() => setSelectedWorkerTab("all")}
+              >
+                Pool
+              </button>
+              {workers.map((w) => (
+                <button
+                  key={w.worker_id}
+                  type="button"
+                  className={`seg-btn-sm ${selectedWorkerTab === w.worker_id ? "is-active" : ""}`}
+                  onClick={() => setSelectedWorkerTab(w.worker_id)}
+                >
+                  {w.worker_id.replace("worker-", "W")}
+                  {w.status === "ACTIVE_BUSY" ? "●" : ""}
+                </button>
+              ))}
+            </div>
+          )}
+          {displayJob?.stage_detail && <span className="muted-xs">{displayJob.stage_detail}</span>}
         </div>
 
         <div className="row-gap">
-          {job?.cache_status && <span className="mono-xs muted-text">Cache: {job.cache_status}</span>}
-          {job?.sampler_step !== null && job?.sampler_total_steps ? (
+          {displayJob?.assigned_worker_id && (
+            <span className="worker-tag-xs">{displayJob.assigned_worker_id.replace("worker-", "W")}</span>
+          )}
+          {displayJob?.cache_status && <span className="mono-xs muted-text">Cache: {displayJob.cache_status}</span>}
+          {displayJob?.sampler_step !== null && displayJob?.sampler_total_steps ? (
             <span className="mono-xs">
-              Step {job.sampler_step}/{job.sampler_total_steps}
+              Step {displayJob.sampler_step}/{displayJob.sampler_total_steps}
             </span>
           ) : null}
-          {job?.transfer_bytes_total &&
-          ["PREPARING_MODELS", "TRANSFERRING_GLB"].includes(job.status) ? (
+          {displayJob?.transfer_bytes_total &&
+          ["PREPARING_MODELS", "TRANSFERRING_GLB"].includes(displayJob.status) ? (
             <span className="mono-xs">
-              {formatBytes(job.transfer_bytes_done)} / {formatBytes(job.transfer_bytes_total)}
-              {job.transfer_speed_mbps ? ` (${job.transfer_speed_mbps.toFixed(1)} MB/s)` : ""}
+              {formatBytes(displayJob.transfer_bytes_done)} / {formatBytes(displayJob.transfer_bytes_total)}
+              {displayJob.transfer_speed_mbps ? ` (${displayJob.transfer_speed_mbps.toFixed(1)} MB/s)` : ""}
             </span>
           ) : null}
           {elapsedSec !== null && elapsedSec >= 0 && (
@@ -170,13 +222,24 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
           <div className="row-gap">
             <AlertCircle size={14} className="text-err" />
             <span>
-              {job?.status === "FAILED_OOM" ? "VRAM limit reached: " : ""}
+              {displayJob?.status === "FAILED_OOM" ? "VRAM limit reached: " : ""}
               {issueText}
             </span>
           </div>
           <div className="row-gap">
-            {job && (job.status === "FAILED" || job.status === "FAILED_OOM") && (
-              <button type="button" className="btn btn-secondary btn-xs" onClick={() => onRetryJob(job)}>
+            {displayJob && hasCheckpoints && (displayJob.status === "FAILED" || displayJob.status === "FAILED_OOM") && (
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                onClick={() => {
+                  void studioApi.resumeJobCheckpoint(displayJob.id).then(() => onRefresh?.());
+                }}
+              >
+                <Play size={11} /> Resume Checkpoint
+              </button>
+            )}
+            {displayJob && (displayJob.status === "FAILED" || displayJob.status === "FAILED_OOM") && (
+              <button type="button" className="btn btn-secondary btn-xs" onClick={() => onRetryJob(displayJob)}>
                 Re-queue Job
               </button>
             )}
@@ -210,11 +273,20 @@ export const ProgressAndDiagnostics: React.FC<Props> = ({
           </strong>
         </span>
         <span>
-          Restore Path:{" "}
-          <strong className="mono-xs">{settings.preferred_restore_method || "pending"}</strong>
+          Checkpoint Sync:{" "}
+          <strong className="mono-xs">
+            {intermediateCache && intermediateCache.stage_count > 0
+              ? `${intermediateCache.stage_count} stages (${intermediateCache.compression_ratio}x, ${intermediateCache.avg_transfer_speed_mbps ?? "--"} MB/s)`
+              : "idle"}
+          </strong>
         </span>
         <span>
-          Runtime: <strong className="mono-xs">{runtime.status_detail || "--"}</strong>
+          {selectedWorker ? `${selectedWorker.worker_id}: ` : "Pool: "}
+          <strong className="mono-xs">
+            {selectedWorker
+              ? `${selectedWorker.status} · ${(selectedWorker.session_ccu_attributed || 0).toFixed(3)} CU`
+              : runtime.status_detail || "--"}
+          </strong>
         </span>
       </div>
 

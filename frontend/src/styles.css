@@ -306,7 +306,9 @@ code {
 }
 
 .runtime-popover {
-  width: 312px;
+  width: 344px;
+  max-height: 82vh;
+  overflow-y: auto;
 }
 
 .export-popover {
@@ -397,6 +399,58 @@ code {
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+
+.guard-input-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.guard-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.input-xs {
+  width: 62px;
+  background: var(--bg-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  color: var(--text-0);
+  padding: 2px 6px;
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.input-xs:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cu-warn-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--warn);
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.cu-mode-banner {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-1);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
 }
 
 .export-row {
@@ -2552,4 +2606,187 @@ code {
   .asset-crumb {
     display: none;
   }
+}
+
+/* Multi-worker pool & batch production compact controls */
+.mode-pill-xs {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pool-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.segmented-sm {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-panel);
+}
+
+.seg-btn-sm {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.seg-btn-sm.is-active {
+  background: var(--accent, #38bdf8);
+  color: #0b1120;
+  font-weight: 600;
+}
+
+.worker-list-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.worker-card-mini {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.worker-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.worker-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: none;
+  color: var(--text);
+  padding: 0;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.worker-meta-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.warm-pill,
+.worker-tag-xs,
+.cp-tag-xs {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  margin-left: 4px;
+}
+
+.cp-tag-xs {
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+}
+
+.worker-diag-drawer {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.worker-diag-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.text-accent {
+  color: #7dd3fc;
+}
+
+.text-err-xs {
+  color: #fca5a5;
+  font-size: 10px;
+  word-break: break-word;
+}
+
+.batch-import-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.batch-btn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.auto-export-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip-xs {
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  border-radius: 999px;
+  font-size: 10px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.chip-xs.is-active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.queue-item-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.job-override-box,
+.resumable-jobs-box {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
 }

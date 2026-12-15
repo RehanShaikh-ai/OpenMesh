@@ -162,6 +162,8 @@ export const App: React.FC = () => {
               ? {
                   ...prev,
                   runtime: msg.data.runtime ?? prev.runtime,
+                  workers: msg.data.workers ?? prev.workers,
+                  intermediate_cache: msg.data.intermediate_cache ?? prev.intermediate_cache,
                   settings: msg.data.settings ?? prev.settings,
                   preparation: msg.data.preparation?.cache
                     ? msg.data.preparation
@@ -535,6 +537,8 @@ export const App: React.FC = () => {
     <div className="studio-shell">
       <RuntimeHeader
         runtime={data.runtime}
+        workers={data.workers || []}
+        intermediateCache={data.intermediate_cache}
         settings={data.settings}
         googleAuthenticated={data.auth.google.authenticated}
         selectedJob={selectedJob}
@@ -616,6 +620,8 @@ export const App: React.FC = () => {
           onClose={() => setCreateOpen(false)}
           jobs={data.jobs}
           runtime={data.runtime}
+          collections={data.collections || []}
+          exportPresets={data.export_presets}
           activeReviewJob={selectedJob}
           model={genModel}
           params={genParams}
@@ -702,9 +708,13 @@ export const App: React.FC = () => {
           open={diagnosticsOpen}
           onClose={() => setDiagnosticsOpen(false)}
           job={activeRunningJob || selectedJob}
+          jobs={data.jobs}
           runtime={data.runtime}
+          workers={data.workers || []}
+          intermediateCache={data.intermediate_cache}
           settings={data.settings}
           onRetryJob={(j) => void handleRetryJob(j)}
+          onRefresh={refresh}
         />
       </div>
 

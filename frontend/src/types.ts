@@ -4,6 +4,9 @@ export type ModelId = "pixal3d" | "pixal3d_multiview" | "trellis2";
 export type GeometryProfile = "default" | "hard_surface" | "organic";
 export type BgMode = "auto" | "force" | "skip";
 export type GpuType = "L4" | "A100" | "H100" | "T4";
+export type ExecutionMode = "standard" | "parallel" | "adaptive";
+export type BudgetScope = "session" | "cumulative";
+export type BudgetMode = "personal" | "agent_verification";
 
 export type RuntimeStatus =
   | "DISCONNECTED"
@@ -13,6 +16,7 @@ export type RuntimeStatus =
   | "ACTIVE_BUSY"
   | "RECONNECTING"
   | "DISCONNECTING"
+  | "ALLOCATION_LIMITED"
   | "FAILED";
 
 export type JobStatus =
@@ -193,8 +197,84 @@ export interface RuntimeState {
   last_heartbeat_at: number | null;
   ccu_balance: number | null;
   ccu_burn_rate_per_hour: number | null;
+  session_ccu_consumed: number;
+  session_ccu_baseline_balance?: number | null;
+  session_ccu_source?: "colab_balance" | "estimated";
+  budget_mode?: BudgetMode;
+  agent_budget_cap?: number | null;
+  budget_warning_active?: boolean;
+  budget_warning_message?: string | null;
+  execution_mode?: ExecutionMode;
+  target_workers?: number;
+  active_workers_count?: number;
+  pool_notice?: string | null;
   status_detail: string | null;
   last_error: string | null;
+}
+
+export interface WorkerState {
+  worker_id: string;
+  session_name: string;
+  status: RuntimeStatus;
+  gpu_type: GpuType;
+  gpu_name_reported: string | null;
+  vram_used_mb: number | null;
+  vram_total_mb: number | null;
+  gpu_util_pct: number | null;
+  ram_used_mb: number | null;
+  ram_total_mb: number | null;
+  worker_health: "HEALTHY" | "DEGRADED" | "OFFLINE";
+  loaded_models: string[];
+  active_job_id: string | null;
+  connected_at: number | null;
+  last_active_at: number | null;
+  idle_deadline_at: number | null;
+  last_heartbeat_at: number | null;
+  session_ccu_wall_estimate: number;
+  session_ccu_attributed: number;
+  allocation_cooldown_until: number | null;
+  status_detail: string | null;
+  last_error: string | null;
+  updated_at: number;
+}
+
+export interface IntermediateCacheSummary {
+  total_bytes: number;
+  total_raw_bytes: number;
+  compression_ratio: number;
+  job_count: number;
+  stage_count: number;
+  avg_transfer_speed_mbps: number | null;
+  avg_transfer_overhead_seconds: number | null;
+  jobs: Array<{
+    job_id: string;
+    stages: string[];
+    bytes: number;
+    raw_bytes: number;
+    last_synced_at: number;
+  }>;
+}
+
+export interface AutoPostprocessConfig {
+  refine_hard_surface?: boolean;
+  crease_angle_deg?: number;
+  export_presets?: string[];
+  look_preset_id?: string | null;
+}
+
+export interface CheckpointStageEntry {
+  stage: string;
+  filename: string;
+  local_path: string;
+  compression: string;
+  raw_bytes: number;
+  compressed_bytes: number;
+  compression_ratio: number;
+  sha256: string;
+  transfer_seconds: number;
+  transfer_speed_mbps: number;
+  worker_id?: string | null;
+  synced_at: number;
 }
 
 export interface StudioSettings {
@@ -203,8 +283,13 @@ export interface StudioSettings {
   disconnect_on_queue_complete: boolean;
   local_mirror_enabled: boolean;
   preferred_gpu: GpuType;
-  ccu_budget_cap: number;
+  ccu_cap_enabled: boolean;
+  ccu_cap_scope: BudgetScope;
+  ccu_budget_cap: number | null;
+  ccu_warn_enabled: boolean;
+  ccu_warn_threshold: number | null;
   ccu_consumed_tracked: number;
+  agent_ccu_consumed?: number;
   ccu_baseline_balance: number | null;
   measured_upload_mbps: number | null;
   measured_hf_download_mbps: number | null;
@@ -212,6 +297,12 @@ export interface StudioSettings {
   default_generation_preset_id?: string | null;
   auto_orient_on_generate?: boolean;
   auto_normalize_on_generate?: boolean;
+  execution_mode?: ExecutionMode;
+  target_workers?: number;
+  intermediate_sync_enabled?: boolean;
+  intermediate_compression?: "zstd" | "none";
+  intermediate_retention_days?: number;
+  intermediate_max_cache_gb?: number;
 }
 
 export interface MeshQualityMetrics {
@@ -348,6 +439,14 @@ export interface JobRecord {
   collection_id?: string | null;
   asset_group_id?: string | null;
   parent_job_id?: string | null;
+  assigned_worker_id?: string | null;
+  worker_session_name?: string | null;
+  batch_id?: string | null;
+  batch_name?: string | null;
+  auto_postprocess?: AutoPostprocessConfig;
+  postprocess_status?: string | null;
+  resume_stage?: string | null;
+  checkpoint_manifest?: Record<string, CheckpointStageEntry>;
   cutout_image_path: string | null;
   master_glb_path: string | null;
   derivatives: Record<string, DerivativeInfo>;
@@ -404,6 +503,8 @@ export interface BootstrapPayload {
   auth: { google: GoogleAuthStatus; hf_token_configured: boolean };
   preparation: PreparationState;
   runtime: RuntimeState;
+  workers?: WorkerState[];
+  intermediate_cache?: IntermediateCacheSummary;
   settings: StudioSettings;
   jobs: JobRecord[];
   collections?: CollectionRecord[];
