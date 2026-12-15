@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-15T16:40:00+05:30",
+  "title": "Design System: OpenMesh Studio",
+  "extensions": {
+    "colorMeta": {
+      "jade-primary": {
+        "role": "primary",
+        "displayName": "Jade Primary",
+        "canonical": "#73c7b2",
+        "tonalRamp": [
+          "#132520",
+          "#213c35",
+          "#2c4c44",
+          "#457b6d",
+          "#5da391",
+          "#73c7b2",
+          "#a8ddd0",
+          "#dff4ee"
+        ]
+      },
+      "jade-light": {
+        "role": "primary",
+        "displayName": "Jade Light",
+        "canonical": "#adcfc6",
+        "tonalRamp": [
+          "#182421",
+          "#293b36",
+          "#3e5750",
+          "#5a7a72",
+          "#7da198",
+          "#adcfc6",
+          "#cfe4de",
+          "#eef6f4"
+        ]
+      },
+      "jade-deep": {
+        "role": "primary",
+        "displayName": "Jade Deep",
+        "canonical": "#2c4c44",
+        "tonalRamp": [
+          "#0d1916",
+          "#172a25",
+          "#2c4c44",
+          "#3c655b",
+          "#538276",
+          "#73a296",
+          "#a2c5bc",
+          "#dbeae6"
+        ]
+      },
+      "amber-accent": {
+        "role": "secondary",
+        "displayName": "Amber Accent",
+        "canonical": "#f2bb8d",
+        "tonalRamp": [
+          "#2a1d11",
+          "#47321d",
+          "#6a4b2c",
+          "#93693f",
+          "#c08b58",
+          "#f2bb8d",
+          "#f7d6b8",
+          "#fdf0e5"
+        ]
+      },
+      "graphite-viewport": {
+        "role": "neutral",
+        "displayName": "Graphite Viewport",
+        "canonical": "#101112",
+        "tonalRamp": [
+          "#080909",
+          "#101112",
+          "#1a1c1e",
+          "#292c2f",
+          "#44494d",
+          "#6b7177",
+          "#a2a8ae",
+          "#dfe2e5"
+        ]
+      },
+      "graphite-panel": {
+        "role": "neutral",
+        "displayName": "Graphite Panel",
+        "canonical": "#18191b",
+        "tonalRamp": [
+          "#0c0d0e",
+          "#18191b",
+          "#232528",
+          "#34373c",
+          "#50555c",
+          "#777d85",
+          "#abb0b6",
+          "#e3e5e8"
+        ]
+      },
+      "graphite-elevated": {
+        "role": "neutral",
+        "displayName": "Graphite Elevated",
+        "canonical": "#232527",
+        "tonalRamp": [
+          "#101112",
+          "#1b1d1f",
+          "#232527",
+          "#36393c",
+          "#53575c",
+          "#797e84",
+          "#adb1b5",
+          "#e5e7e9"
+        ]
+      },
+      "graphite-inset": {
+        "role": "neutral",
+        "displayName": "Graphite Inset",
+        "canonical": "#131416",
+        "tonalRamp": [
+          "#090a0b",
+          "#131416",
+          "#1e2023",
+          "#2f3237",
+          "#4b4f56",
+          "#717780",
+          "#a7acb3",
+          "#e1e3e6"
+        ]
+      },
+      "graphite-hover": {
+        "role": "neutral",
+        "displayName": "Graphite Hover",
+        "canonical": "#2a2d30",
+        "tonalRamp": [
+          "#121315",
+          "#1e2022",
+          "#2a2d30",
+          "#3e4247",
+          "#5b6067",
+          "#81878f",
+          "#b3b7bd",
+          "#e7e9eb"
+        ]
+      },
+      "graphite-border": {
+        "role": "neutral",
+        "displayName": "Graphite Border",
+        "canonical": "#383b3e",
+        "tonalRamp": [
+          "#151618",
+          "#232527",
+          "#383b3e",
+          "#4f5357",
+          "#6c7177",
+          "#8f959b",
+          "#bcc0c5",
+          "#eaeced"
+        ]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#e8e9e6",
+        "tonalRamp": [
+          "#1f201e",
+          "#343632",
+          "#4e504b",
+          "#6f716b",
+          "#949790",
+          "#b8bbb4",
+          "#d3d5d0",
+          "#e8e9e6"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Ink Secondary",
+        "canonical": "#c5c9c4",
+        "tonalRamp": [
+          "#1c1e1c",
+          "#30332f",
+          "#484c47",
+          "#666b65",
+          "#888e87",
+          "#a8ada7",
+          "#c5c9c4",
+          "#e5e7e4"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#909590",
+        "tonalRamp": [
+          "#171917",
+          "#272a27",
+          "#3c403c",
+          "#575c57",
+          "#747974",
+          "#909590",
+          "#b9bdb9",
+          "#e2e4e2"
+        ]
+      },
+      "status-error": {
+        "role": "neutral",
+        "displayName": "Status Error",
+        "canonical": "#e57a74",
+        "tonalRamp": [
+          "#2f1413",
+          "#4e211e",
+          "#73302c",
+          "#9f443e",
+          "#ca5e58",
+          "#e57a74",
+          "#f0afa9",
+          "#fbe5e3"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Inspector Title",
+        "purpose": "Section header titles and empty-state headings."
+      },
+      "body": {
+        "displayName": "Body Copy",
+        "purpose": "Explanatory hints, empty-state copy, and primary descriptions."
+      },
+      "control": {
+        "displayName": "Control Text",
+        "purpose": "Interactive labels, tabs, buttons, selects, inputs, and disclosure triggers."
+      },
+      "label-mono": {
+        "displayName": "Tabular Mono Metric",
+        "purpose": "Mesh face counts, storage metrics, durations, coordinates, and job IDs."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-popover",
+        "value": "0 12px 32px rgba(0, 0, 0, 0.56)",
+        "purpose": "Floating viewport inspection toolbar, variant HUD pill, and warning strips."
+      },
+      {
+        "name": "shadow-modal",
+        "value": "0 20px 56px rgba(0, 0, 0, 0.65)",
+        "purpose": "Confirmation dialogs and modal overlays."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "purpose": "Restrained studio easing for button hovers, tab switches, and inspector collapse."
+      },
+      {
+        "name": "duration-fast",
+        "value": "150ms",
+        "purpose": "Interactive state transitions on controls and hover surfaces."
+      },
+      {
+        "name": "duration-base",
+        "value": "200ms",
+        "purpose": "Drawer open/close and panel transitions."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "tablet",
+        "value": "960px"
+      },
+      {
+        "name": "mobile",
+        "value": "640px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Workspace Top Bar",
+      "kind": "nav",
+      "refersTo": "topbar",
+      "description": "Single 48px unified studio header hosting the six workspace section tabs and live compute status.",
+      "html": "<header class=\"ds-topbar\"><span class=\"ds-brand\"><span class=\"ds-brand-mark\" aria-hidden=\"true\">OM</span><span class=\"ds-brand-name\">OpenMesh Studio</span></span><nav class=\"ds-nav\" aria-label=\"Workspace sections\"><button class=\"ds-tab is-active\" type=\"button\">Create</button><button class=\"ds-tab\" type=\"button\">Library</button><button class=\"ds-tab\" type=\"button\">Refine</button><button class=\"ds-tab\" type=\"button\">Export</button><button class=\"ds-tab\" type=\"button\">Compute</button><button class=\"ds-tab\" type=\"button\">Settings</button></nav><div class=\"ds-topbar-right\"><button class=\"ds-compute-chip\" type=\"button\"><span class=\"ds-dot\" aria-hidden=\"true\"></span><span>Compute: 1/3</span></button></div></header>",
+      "css": ".ds-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 48px; padding: 0 12px; background: var(--surface-panel, #18191b); border-bottom: 1px solid var(--border-default, #383b3e); color: var(--text-primary, #e8e9e6); font-family: \"IBM Plex Sans\", sans-serif; } .ds-brand { display: inline-flex; align-items: center; gap: 8px; } .ds-brand-mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; background: rgba(115, 199, 178, 0.16); border: 1px solid rgba(115, 199, 178, 0.42); color: #73c7b2; font-family: \"IBM Plex Mono\", monospace; font-size: 10px; font-weight: 600; } .ds-brand-name { font-size: 13px; font-weight: 600; white-space: nowrap; } .ds-nav { display: flex; align-items: center; gap: 2px; } .ds-tab { position: relative; height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #909590; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-tab:hover { color: #e8e9e6; background: #232527; } .ds-tab.is-active { color: #e8e9e6; background: #232527; border-color: rgba(232, 233, 230, 0.16); } .ds-tab.is-active::after { content: \"\"; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: #73c7b2; border-radius: 2px 2px 0 0; } .ds-tab:focus-visible, .ds-compute-chip:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; } .ds-compute-chip { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid #383b3e; background: #131416; color: #c5c9c4; font-size: 13px; cursor: pointer; } .ds-compute-chip:hover { background: #232527; color: #e8e9e6; } .ds-dot { width: 8px; height: 8px; border-radius: 999px; background: #73c7b2; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-emphasis Jade action button for asset generation and export commitments.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Generate 3D Asset</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 12px; border-radius: 6px; border: 1px solid transparent; background: var(--color-primary, #73c7b2); color: #0e1714; font-family: \"IBM Plex Sans\", sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; transition: background-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-btn-primary:hover { background: var(--color-primary-light, #adcfc6); } .ds-btn-primary:active { opacity: 0.92; } .ds-btn-primary:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Elevated graphite action button for secondary inspection, upload, and safe cleanup operations.",
+      "html": "<button class=\"ds-btn-secondary\" type=\"button\">Safe Cleanup</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border-default, #383b3e); background: var(--surface-elevated, #232527); color: var(--text-primary, #e8e9e6); font-family: \"IBM Plex Sans\", sans-serif; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-btn-secondary:hover { background: var(--surface-hover, #2a2d30); border-color: rgba(232, 233, 230, 0.16); } .ds-btn-secondary:active { background: #1c1e20; } .ds-btn-secondary:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; }"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "chip",
+      "refersTo": "segmented-control",
+      "description": "Recessed track switch for binary or multi-option workspace modes such as Appearance, Orientation, and Mesh Cleanup.",
+      "html": "<div class=\"ds-segmented\" role=\"tablist\" aria-label=\"Refine modes\"><button class=\"ds-segment-btn is-active\" type=\"button\" role=\"tab\" aria-selected=\"true\">Appearance</button><button class=\"ds-segment-btn\" type=\"button\" role=\"tab\" aria-selected=\"false\">Orientation</button><button class=\"ds-segment-btn\" type=\"button\" role=\"tab\" aria-selected=\"false\">Mesh Cleanup</button></div>",
+      "css": ".ds-segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 3px; border-radius: 8px; background: var(--surface-inset, #131416); border: 1px solid var(--border-default, #383b3e); font-family: \"IBM Plex Sans\", sans-serif; } .ds-segment-btn { height: 30px; padding: 0 8px; border: none; border-radius: 5px; background: transparent; color: #909590; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-segment-btn:hover { color: #e8e9e6; } .ds-segment-btn.is-active { background: #232527; color: #e8e9e6; box-shadow: inset 0 0 0 1px rgba(232, 233, 230, 0.16); } .ds-segment-btn:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; }"
+    },
+    {
+      "name": "Progressive Disclosure Row",
+      "kind": "custom",
+      "refersTo": "inspector-panel",
+      "description": "Lightweight collapsible parameter section separated by a top hairline rather than nested card borders.",
+      "html": "<div class=\"ds-disclosure\"><button class=\"ds-disclosure-trigger\" type=\"button\" aria-expanded=\"true\"><span class=\"ds-disclosure-left\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg><span>Advanced generation settings</span></span><span class=\"ds-disclosure-summary\">1536 BF16</span></button></div>",
+      "css": ".ds-disclosure { border-top: 1px solid rgba(232, 233, 230, 0.08); padding-top: 8px; font-family: \"IBM Plex Sans\", sans-serif; } .ds-disclosure-trigger { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border: none; background: transparent; color: #c5c9c4; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-disclosure-trigger:hover { color: #e8e9e6; } .ds-disclosure-trigger:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; border-radius: 6px; } .ds-disclosure-left { display: inline-flex; align-items: center; gap: 6px; } .ds-disclosure-summary { font-family: \"IBM Plex Mono\", monospace; font-size: 12px; color: #909590; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Text Input Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Recessed single-line field for asset filtering, model settings, and token configuration.",
+      "html": "<input class=\"ds-input\" type=\"text\" value=\"Hero_Statue_01\" aria-label=\"Asset name\" />",
+      "css": ".ds-input { width: 100%; height: 34px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-default, #383b3e); background: var(--surface-inset, #131416); color: var(--text-primary, #e8e9e6); font-family: \"IBM Plex Sans\", sans-serif; font-size: 13px; } .ds-input:hover { border-color: rgba(232, 233, 230, 0.16); } .ds-input:focus-visible { outline: 2px solid #73c7b2; outline-offset: 1px; border-color: #73c7b2; }"
+    },
+    {
+      "name": "Floating Viewport HUD",
+      "kind": "custom",
+      "refersTo": "topbar",
+      "description": "Translucent bottom viewport control dock for PBR render modes, camera reset, and reference split compare.",
+      "html": "<div class=\"ds-viewport-hud\" role=\"toolbar\" aria-label=\"Viewport display controls\"><button class=\"ds-hud-btn is-active\" type=\"button\">Lit PBR</button><button class=\"ds-hud-btn\" type=\"button\">Clay</button><button class=\"ds-hud-btn\" type=\"button\">Wire</button><button class=\"ds-hud-btn\" type=\"button\">Compare</button></div>",
+      "css": ".ds-viewport-hud { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 10px; background: rgba(24, 25, 27, 0.95); border: 1px solid #383b3e; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56); font-family: \"IBM Plex Sans\", sans-serif; } .ds-hud-btn { height: 30px; padding: 0 10px; border: none; border-radius: 6px; background: transparent; color: #909590; font-size: 13px; font-weight: 500; cursor: pointer; } .ds-hud-btn:hover { background: #232527; color: #e8e9e6; } .ds-hud-btn.is-active { background: #232527; color: #73c7b2; box-shadow: inset 0 0 0 1px rgba(115, 199, 178, 0.42); } .ds-hud-btn:focus-visible { outline: 2px solid #73c7b2; outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Optical Bench",
+    "overview": "OpenMesh Studio is built for calm, repeatable 3D inspection and preparation rather than dashboard theater. Like an optical bench in a darkroom, the 3D specimen occupies a deep charcoal field (`#101112`) with calibrated neutral graphite chrome pushed to the perimeter, leaving maximum room for geometry, silhouettes, and PBR surface light response.\n\nControls stay crisp, legible (`13px`–`14px` body and action scale), and organized into six domain-first sections (`Create`, `Library`, `Refine`, `Export`, `Compute`, `Settings`) inside a single top bar and a single collapsible, resizable right inspector. Jade (`#73c7b2`) marks active state, primary commitment actions, and keyboard focus; warm amber (`#f2bb8d`) marks compute-unit warnings, reference comparison cues, and secondary calibration alerts.\n\nThe system rejects decorative consumer-AI tropes: no neon outer glows, no saturated gradient buttons, no stacked hero stat cards, no pill badge clutter, and no competing left/right overlapping drawers.",
+    "keyCharacteristics": [
+      "Neutral three-step Graphite surface hierarchy anchored by a full-bleed `#101112` Three.js viewport.",
+      "Single unified `48px` top workspace bar paired with one `376px` (`300px`–`540px` resizable) right inspector.",
+      "Jade (`#73c7b2`) and warm amber (`#f2bb8d`) semantic accents kept under tight saturation and contrast discipline.",
+      "Progressive disclosure with plain-language headings up front and technical telemetry inside expandable disclosures.",
+      "Zero-jank viewport resizing via synchronous `ResizeObserver` redraws and CSS `prefers-reduced-motion` parity."
+    ],
+    "rules": [
+      {
+        "name": "The Specimen First Rule",
+        "body": "Only the 3D asset, active selection rings, and primary commitment buttons may carry color; surrounding studio chrome must stay within neutral graphite tones (`#101112`–`#2a2d30`).",
+        "section": "colors"
+      },
+      {
+        "name": "The Contrast Over Glow Rule",
+        "body": "Convey active focus and hover states with sharp value shifts and crisp `1px` borders or `2px` outlines—never blurred drop shadows or neon box-shadow blooms.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do keep `48px` for `studio-topbar` and house all workspace navigation inside its six domain tabs (`Create`, `Library`, `Refine`, `Export`, `Compute`, `Settings`).",
+      "Do reserve `#73c7b2` jade for primary actions, active selections, focus outlines, and healthy indicators, paired with `#0e1714` text on solid fills for accessible contrast.",
+      "Do keep control labels at `13px`–`14px` in sentence case and apply `\"IBM Plex Mono\"` with `tabular-nums` (`12px`) to telemetry, dimensions, and byte counts.",
+      "Do hide secondary/expert parameters behind `DisclosureSection` triggers with concise live status summaries.",
+      "Do call synchronous viewport re-renders inside `ResizeObserver` when dragging or collapsing the inspector so the 3D canvas never flashes blank."
+    ],
+    "donts": [
+      "Don't add glowing box-shadows, rainbow/neon gradients, or backdrop blurs inside static inspector panels.",
+      "Don't nest multi-bordered cards inside inspector panels; separate logical groups with `1px` top hairlines (`rgba(232, 233, 230, 0.08)`) and spacing (`12px`–`20px`).",
+      "Don't float multiple overlapping left and right drawers over the 3D viewport on desktop.",
+      "Don't replace plain-English control labels with wide-tracked uppercase jargon badges or status pill clutter.",
+      "Don't quantize textures/geometry or delete user assets/master GLBs in storage optimization workflows."
+    ]
+  }
+}

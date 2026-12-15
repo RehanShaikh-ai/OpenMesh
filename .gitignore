@@ -2,7 +2,9 @@ data/
 .env
 .env.*
 !.env.example
-.impeccable/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+.impeccable/review/
 *.sqlite3
 *.db
 *.tar.zst
