@@ -5,6 +5,8 @@ data/
 .impeccable/config.local.json
 .impeccable/hook.cache.json
 .impeccable/review/
+.agents/
+skills-lock.json
 *.sqlite3
 *.db
 *.tar.zst
