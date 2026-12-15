@@ -7,13 +7,15 @@
 
   --surface-viewport: #101112;
   --surface-panel: #18191b;
-  --surface-elevated: #232527;
   --surface-inset: #131416;
+  --surface-elevated: #232527;
   --surface-hover: #2a2d30;
 
   --border-default: #383b3e;
   --border-subtle: rgba(232, 233, 230, 0.08);
   --border-strong: rgba(232, 233, 230, 0.16);
+  --rule: rgba(232, 233, 230, 0.12);
+  --rule-strong: #383b3e;
 
   --text-primary: #e8e9e6;
   --text-secondary: #c5c9c4;
@@ -32,17 +34,19 @@
   --color-accent-tint: rgba(242, 187, 141, 0.14);
   --color-accent-border: rgba(242, 187, 141, 0.38);
 
-  /* Typography */
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Typography — Swiss Architectural + Telemetry Mono */
+  --font-heading: "Sofia Sans SemiCondensed", "Sofia Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Sofia Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Sometype Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
   --text-md: 15px;
-  --text-lg: 17px;
+  --text-lg: 18px;
+  --text-xl: 20px;
 
-  /* 4px Spatial Scale */
+  /* 4px / 8px Spatial Scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -51,24 +55,31 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* Radii */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
+  /* Swiss Architectural + Tactile Well Radii */
+  --radius-none: 0px;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
 
-  /* Layout Dimensions */
+  /* Multi-Zone Workspace Dimensions */
   --topbar-height: 48px;
-  --inspector-default-width: 376px;
-  --inspector-min-width: 300px;
-  --inspector-max-width: 540px;
+  --left-workbench-default: 352px;
+  --left-workbench-min: 300px;
+  --left-workbench-max: 480px;
+  --inspector-default-width: 384px;
+  --inspector-min-width: 320px;
+  --inspector-max-width: 520px;
+  --console-default-height: 240px;
+  --console-min-height: 160px;
+  --console-max-height: 480px;
 
   /* Elevation */
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.56);
-  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.65);
+  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.72);
 
   /* Motion */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --duration-fast: 150ms;
+  --duration-fast: 140ms;
   --duration-base: 200ms;
 
   font-family: var(--font-sans);

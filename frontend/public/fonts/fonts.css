@@ -1,0 +1,89 @@
+/* OpenMesh Studio — Local Typography Specimens */
+/* Sofia Sans SemiCondensed (headings/nav), Sofia Sans (UI), Sometype Mono (telemetry) */
+
+@font-face {
+  font-family: "Sofia Sans";
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url("./sofia-sans/sofia-sans-latin-300-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sofia Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./sofia-sans/sofia-sans-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sofia Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./sofia-sans/sofia-sans-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sofia Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./sofia-sans/sofia-sans-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sofia Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./sofia-sans/sofia-sans-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Sofia Sans SemiCondensed";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./sofia-sans-semi-condensed/sofia-sans-semi-condensed-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sofia Sans SemiCondensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./sofia-sans-semi-condensed/sofia-sans-semi-condensed-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sofia Sans SemiCondensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./sofia-sans-semi-condensed/sofia-sans-semi-condensed-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sofia Sans SemiCondensed";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./sofia-sans-semi-condensed/sofia-sans-semi-condensed-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Sometype Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./sometype-mono/sometype-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sometype Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./sometype-mono/sometype-mono-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Sometype Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./sometype-mono/sometype-mono-latin-600-normal.woff2") format("woff2");
+}
