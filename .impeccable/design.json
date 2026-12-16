@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-15T20:00:00+05:30",
+  "generatedAt": "2026-12-15T18:43:51.1741374+00:00",
   "title": "Design System: OpenMesh Studio",
   "extensions": {
     "colorMeta": {
@@ -249,17 +249,37 @@
       {
         "name": "ease-out",
         "value": "cubic-bezier(0.2, 0.8, 0.2, 1)",
-        "purpose": "Restrained studio easing for button hovers, tab switches, and inspector collapse."
+        "purpose": "Button hovers and tab feedback."
       },
       {
         "name": "duration-fast",
-        "value": "150ms",
+        "value": "140ms",
         "purpose": "Interactive state transitions on controls and hover surfaces."
       },
       {
         "name": "duration-base",
         "value": "200ms",
-        "purpose": "Drawer open/close and panel transitions."
+        "purpose": "Progress bar updates."
+      },
+      {
+        "name": "ease-surface",
+        "value": "cubic-bezier(0.2, 0.65, 0.35, 1)",
+        "purpose": "Panel, Console, workspace, and dialog transitions."
+      },
+      {
+        "name": "duration-surface",
+        "value": "260ms",
+        "purpose": "Panel, Console, workspace, and dialog entrances."
+      },
+      {
+        "name": "duration-exit",
+        "value": "160ms",
+        "purpose": "Panel, Console, workspace, and dialog exits."
+      },
+      {
+        "name": "duration-reduced",
+        "value": "140ms",
+        "purpose": "Opacity feedback for studio surfaces in reduced motion."
       }
     ],
     "breakpoints": [
@@ -279,7 +299,7 @@
       "kind": "nav",
       "refersTo": "topbar",
       "description": "Single 48px desktop (83px 2-row mobile) studio header hosting pure typographic Sofia Sans SemiCondensed navigation tabs and live compute status.",
-      "html": "<header class=\"studio-topbar\"><span class=\"brand-name\">OpenMesh Studio</span><nav class=\"topbar-nav\" aria-label=\"Workspace sections\"><button class=\"topbar-nav-btn is-active\" type=\"button\">Create</button><button class=\"topbar-nav-btn\" type=\"button\">Refine</button><button class=\"topbar-nav-btn\" type=\"button\">Library</button><button class=\"topbar-nav-btn\" type=\"button\">Export</button><button class=\"topbar-nav-btn\" type=\"button\">Compute</button><button class=\"topbar-nav-btn\" type=\"button\">Settings</button></nav></header>",
+      "html": "<header class=\"studio-topbar\"><span class=\"brand-name\">OpenMesh Studio</span><nav class=\"topbar-nav\" aria-label=\"Workspace sections\"><button class=\"topbar-nav-btn is-active\" type=\"button\">Create</button><button class=\"topbar-nav-btn\" type=\"button\">Library</button><button class=\"topbar-nav-btn\" type=\"button\">Export</button><button class=\"topbar-nav-btn\" type=\"button\">Compute</button><button class=\"topbar-nav-btn\" type=\"button\">Settings</button></nav></header>",
       "css": ".studio-topbar { height: 48px; padding: 0 16px; background: #18191b; border-bottom: 1px solid #383b3e; color: #e8e9e6; font-family: \"Sofia Sans SemiCondensed\", sans-serif; } .topbar-nav-btn.is-active { color: #e8e9e6; border-bottom: 2px solid #73c7b2; }"
     },
     {

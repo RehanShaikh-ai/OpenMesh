@@ -20,11 +20,51 @@
 
 ## Studio in action
 
-<p><img src="docs/media/studio.webp" alt="Studio reference mode showing the Water Works Bench cutout alongside its textured TRELLIS.2 model" width="100%"></p>
+<p><a href="docs/media/studio.webp"><img src="docs/media/studio.webp" alt="Rail station model in the full OpenMesh Studio workspace, with the Create workbench and Refine inspector open" width="100%"></a></p>
 
-[Watch the short viewport demo](docs/media/viewport-demo.mp4) · [See the GLB export dialog](docs/media/export.webp)
+### Product tour
 
-Water Works Bench in Studio’s side-by-side reference mode. The clip orbits the TRELLIS.2 master in PBR and Clay modes.
+[![Animated preview of the OpenMesh Studio product tour](docs/media/studio-preview.webp)](docs/media/studio-showcase.mp4)
+
+[Watch the full product tour](docs/media/studio-showcase.mp4) · 38 seconds · silent
+
+### Reference to 3D
+
+Compare the Water Works Bench cutout with its textured TRELLIS.2 master.
+
+<p><a href="docs/media/reference.webp"><img src="docs/media/reference.webp" alt="Water Works Bench reference image on the left and its textured TRELLIS.2 master on the right" width="100%"></a></p>
+
+### Asset Library
+
+Browse the clock-tower plaza, rail station, and water works, including alternate runs of the same asset.
+
+<p><a href="docs/media/library.webp"><img src="docs/media/library.webp" alt="Library gallery filtered to ready assets, with clock tower, station, and water works models" width="100%"></a></p>
+
+### LookDev and material inspection
+
+Inspect individual PBR maps alongside the rail station’s appearance controls and lighting rigs.
+
+<p><a href="docs/media/lookdev.webp"><img src="docs/media/lookdev.webp" alt="Rail station with the material Maps menu open beside LookDev scene balance and lighting controls" width="100%"></a></p>
+
+### Multiview setup
+
+Review the four canonical reference slots alongside the completed clock-tower plaza.
+
+<p><a href="docs/media/multiview.webp"><img src="docs/media/multiview.webp" alt="Create workbench with Front, Left, Back, and Right references staged beside the completed clock tower model" width="100%"></a></p>
+
+### Compute and diagnostics
+
+Inspect the offline worker pool, budget guardrails, and completion events from the saved multiview run.
+
+<p><a href="docs/media/compute.webp"><img src="docs/media/compute.webp" alt="Compute workspace with three disconnected workers, compute guardrails, and the expanded console showing saved completion events" width="100%"></a></p>
+
+### Mesh optimization and export
+
+Inspect cleanup settings and mesh telemetry, then open the master GLB and local simplification options. Studio reports the achieved face count for the saved Web / Mobile derivative.
+
+<p><a href="docs/media/mesh.webp"><img src="docs/media/mesh.webp" alt="Water Works Bench with Hard-Surface Cleanup parameters and verified mesh telemetry" width="100%"></a></p>
+
+<p><a href="docs/media/export.webp"><img src="docs/media/export.webp" alt="Export GLB dialog with Meshoptimizer settings, the master download, and the achieved face count for the saved Web / Mobile derivative" width="100%"></a></p>
 
 ## V1 scope
 

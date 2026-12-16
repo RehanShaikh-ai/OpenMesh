@@ -77,26 +77,16 @@ components:
 
 # Design System: OpenMesh Studio
 
-## Architecture & Zones
-
-- **Swiss + Creative Hybrid**: Graphite & Jade (`#101112`–`#2a2d30`, `#73c7b2`, `#f2bb8d`, `#e57a74`), `1px` rules (`#383b3e`), crisp `2px`–`6px` radii, and mounted `Viewport3D` preserving camera & active jobs beneath overlays.
-- **Brand Identity (`Vertex Lattice`)**: Folded two-plane spatial mesh mark in `#101112`, `#2c4c44`, `#73c7b2`, `#adcfc6`, and `#e8e9e6` packaged as editable SVGs (`frontend/public/icons/openmesh-mark.svg`, `openmesh-icon.svg`), `/favicon.svg`, `/favicon.ico`, `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, and `/site.webmanifest`.
-- **Workspace Bar (`WorkspaceTopBar`, `48px` / `83px` mobile `<= 720px`)**: `Sofia Sans SemiCondensed` tabs (`Create`, `Library`, `Export`, `Compute`, `Settings`), Vertex Lattice brand mark, humanized breadcrumb, GPU chip, `?` shortcuts dialog, and `scaleX` progress bar.
-- **Left (`LeftWorkbench`, `352px`) & Right (`RightInspector`, `384px`)**: Independently collapsible, drag-resizable workbenches (`pointercancel`/`blur` hardened, desktop stage width clamped `>= 280px`) for `Create` (cutout, profile, queue) and `Refine` (`Appearance`, `Orientation`, `Mesh Cleanup`), with `Refine` toggled from a compact labeled `.viewport-refine-toggle` at the upper-right viewport edge (or shortcut `2`).
-- **Overlays & Export**: `Library` 4-column visual gallery with `⋯` card menu; `Compute` & `Settings` 2-column `.workspace-grid-2` overlays; `ExportDialog` (`680px` modal).
-- **Bottom Console (`DiagnosticsConsole`, `30px` -> `240px`)**: Full-width collapsible, resizable console toggled from the bottom-left rail (or shortcut `` ` ``) with `All`/`Worker 1..3` tabs, subsystem filters, search, `Auto-scroll`, `Copy`, and error recovery.
-
-## Color Semantics, Motion & Controls
-
-- **Jade (`#73c7b2`) vs. Amber (`#f2bb8d`)**: Jade is reserved for primary actions, active navigation, and primary creation/export flows. Amber (`#f2bb8d` / `#3d2e21` `--color-accent-dark`) provides restrained secondary-accent feedback for **comparison** (`.compare-split-handle`, `.compare-split-knob`, `.compare-pill-*`, active Compare button), **favorites** (`.lib-fav-btn.active`, Favorites filter pill, default-preset star `.is-fav-active`), **surface selection** (active `Pick 3D Surface` button, `Picked Surface` readout, active surface mask pill), and **selected telemetry** (`.variant-hud-pill`, active telemetry button, mesh telemetry highlight).
-- **Purposeful Motion**: Fast GPU-composited entrance reveals (`140ms`–`200ms`, `--ease-decel`) on popovers, dialogs, overlays, and notices; `prefers-reduced-motion: reduce` disables spatial translations while preserving fast opacity/color state feedback.
-- **Local Fonts (`frontend/public/fonts/fonts.css`)**: `Sofia Sans SemiCondensed` headings/nav, `Sofia Sans` UI copy (`13px`–`14px`), `Sometype Mono` (`tabular-nums`, `12px`) for dimensions, transforms, `ScrubField` values, byte metrics, and logs.
-- **Tactile Instruments**: Drag-scrubbable `ScrubField` wells, `role="switch"` `StudioToggle` switches, 3D-lit sphere light-rig swatches, interactive `compare-split-handle`, `NotificationStack` alerts, and `DisclosureSection` progressive disclosure.
-
-## Shared Primitives & Accessibility Rules
-
-- **Shared primitives**: `BrandMark` (`components/ui/BrandMark.tsx`, single source for the Vertex Lattice mark in the UI), `useEscapeKey` (`hooks/useEscapeKey.ts`, layered Esc dismissal; workspace overlays yield to `aria-modal` dialogs), `WorkspaceOverlay`, `ExportDialog`, `SegmentedControl`, `ScrubField`, `StudioToggle`, `DisclosureSection`, `EmptyState`, `NotificationStack`. Add new chrome here before writing one-off markup.
-- **Focus**: global `:focus-visible` ring on interactive elements; composite fields whose inner input drops its outline (`.lib-search-box`, `.console-search-wrap`, `.xyz-field`) show focus via `:focus-within` (jade border + `2px` ring).
-- **Hit areas**: inline text buttons (`.lib-title-btn`, `.export-select-link`, `.lib-version-pill`) are at least `24px` tall; toolbar and nav controls are `30px`+ on desktop and `38px` on mobile.
-- **Responsive**: stage chrome responds to its own width (`.viewport-area` is a `viewport` container). At `<= 560px` stage width the Maps/Alpha dock buttons collapse to icons and the dock shows a scroll-edge fade; the top bar wraps to two rows at `<= 720px`; side workbenches become drawers at `<= 960px`.
-- **Esc order**: picking mode, then Export dialog, then workspace overlay.
+<!-- impeccable:design-map -->
+Name: OpenMesh Studio
+Colors: primary: jade-primary #73c7b2; secondary: amber-accent #f2bb8d; neutral: graphite-viewport #101112; primary: jade-light #adcfc6; primary: jade-deep #2c4c44; neutral: graphite-panel #18191b (+8 more in the sidecar)
+Fonts: Sofia Sans SemiCondensed (heading); Sofia Sans (body, control); Sometype Mono (label-mono)
+Type sizes: heading 15px, body 14px, control 13px, label-mono 12px
+Spacing: space-1 4px, space-2 8px, space-3 12px, space-4 16px, space-5 20px, space-6 24px
+Radius: xs 2px, sm 4px, md 6px
+Components (10): Shared primitives, Focus, Hit areas, Responsive, Esc order, Workspace Top Bar, Primary Button, Secondary Button, ScrubField Slider, Bottom Diagnostics Console
+Map: frontend/public/icons/openmesh-mark.svg
+Map: frontend/public/fonts/fonts.css
+Map: frontend/src/components/ui/BrandMark.tsx
+Map: frontend/src/hooks/useEscapeKey.ts
+Full: .impeccable/design-full.md (read a section when you need its detail)
