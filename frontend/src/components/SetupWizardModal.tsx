@@ -125,7 +125,7 @@ export const SetupWizardModal: React.FC<Props> = ({
           <div>
             <h2>OpenMesh Studio Setup & Cache</h2>
             <p className="muted-sm">
-              Pinned Engine: Native Headless ComfyUI <code>{comfyVersion}</code> • Commercial-Clear BF16 Pipeline
+              Pinned Engine: Native Headless ComfyUI <code>{comfyVersion}</code> • BF16 Pipeline
             </p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close setup">
@@ -231,8 +231,9 @@ export const SetupWizardModal: React.FC<Props> = ({
             </div>
             <p className="muted-sm">
               <code>Comfy-Org/Pixal3D</code>, <code>Comfy-Org/TRELLIS.2</code>, <code>Comfy-Org/MoGe</code>, and{" "}
-              <code>Comfy-Org/BiRefNet</code> are commercial-permissive (MIT / Apache-2.0 / DINOv3). Saving a Hugging Face
-              Read token avoids rate limits and accelerates downloads.
+              <code>Comfy-Org/BiRefNet</code> have component-specific terms, including MIT and the custom DINOv3
+              License. Review the model notices before redistribution. Saving a Hugging Face Read token avoids rate
+              limits and accelerates downloads.
             </p>
             <div className="code-row">
               <input

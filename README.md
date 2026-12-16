@@ -6,6 +6,7 @@
     <a href="#quick-start"><img src="https://img.shields.io/badge/Studio-V1-73c7b2?style=flat-square&amp;labelColor=18191b" alt="Studio V1"></a>
     <a href="docker-compose.yml"><img src="https://img.shields.io/badge/Run_with-Docker_Compose-adcfc6?style=flat-square&amp;labelColor=18191b&amp;logo=docker&amp;logoColor=adcfc6" alt="Run with Docker Compose"></a>
     <a href="#v1-scope"><img src="https://img.shields.io/badge/Export-glTF_2.0%20%2F%20GLB-f2bb8d?style=flat-square&amp;labelColor=18191b" alt="Export glTF 2.0 / GLB"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-73c7b2?style=flat-square&amp;labelColor=18191b" alt="Apache-2.0 for original OpenMesh code"></a>
   </p>
   <p>
     <a href="#quick-start">Quick start</a> ·
@@ -100,4 +101,4 @@ V1 is frozen around reference preparation, image-to-3D generation, local inspect
 
 OpenMesh builds on [ComfyUI](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.48.0), [Google Colab CLI](https://github.com/googlecolab/google-colab-cli), [Three.js](https://github.com/mrdoob/three.js), and [meshoptimizer](https://github.com/zeux/meshoptimizer). Its multiview preprocessing draws on [comfyui-multiview-kit](https://github.com/nabotz/comfyui-multiview-kit). Thanks to the teams behind the [Pixal3D](https://huggingface.co/Comfy-Org/Pixal3D), [TRELLIS.2](https://huggingface.co/Comfy-Org/TRELLIS.2), and [BiRefNet](https://huggingface.co/Comfy-Org/BiRefNet) models.
 
-The Pixal3D, TRELLIS.2, and BiRefNet model cards list MIT. The packaged ComfyUI source is [GPL-3.0](https://github.com/Comfy-Org/ComfyUI/blob/96489a738aa2b10cf8505d63348543d5d9e0595a/LICENSE), and the generation pipelines also use [DINOv3 weights under separate terms](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md). The OpenMesh repository has no project-level license file.
+Original OpenMesh source is Apache-2.0. The packaged ComfyUI source is [GPL-3.0-or-later](https://github.com/comfyanonymous/ComfyUI/blob/96489a738aa2b10cf8505d63348543d5d9e0595a/LICENSE), and several generation pipelines use [DINOv3 weights under separate custom terms](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/model-licenses.md](docs/model-licenses.md) before redistributing an image, worker bundle, checkpoint, or generated asset.

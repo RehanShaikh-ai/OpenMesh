@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-# Exact verified ComfyUI release with native Pixal3D & TRELLIS.2 commercial-clear 3D pipeline
+# Exact verified ComfyUI release with native Pixal3D & TRELLIS.2 workflows.
+# Model and engine licenses remain component-specific; see docs/model-licenses.md.
 COMFYUI_VERSION_TAG = "v0.48.0"
 COMFYUI_COMMIT_SHA = "96489a738aa2b10cf8505d63348543d5d9e0595a"
 
