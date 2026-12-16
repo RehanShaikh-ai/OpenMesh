@@ -40,6 +40,18 @@ interface Props {
 
 type LogFilter = "all" | "error" | "warn" | "info" | "comfyui" | "transfer";
 const EMPTY_LOGS: JobEventLog[] = [];
+const ALLOCATION_DISMISSALS = "openmesh.dismissedAllocationIssues";
+
+function workerIssue(worker: WorkerState) {
+  if (!worker.last_error || !["FAILED", "ALLOCATION_LIMITED"].includes(worker.status)) return null;
+  const allocationId = worker.status === "ALLOCATION_LIMITED" && worker.allocation_cooldown_until != null
+    ? `allocation:${worker.worker_id}:${worker.allocation_cooldown_until}`
+    : null;
+  return {
+    key: allocationId ?? JSON.stringify([worker.worker_id, worker.status, worker.last_error]),
+    text: worker.last_error,
+  };
+}
 
 function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -83,7 +95,17 @@ export const DiagnosticsConsole: React.FC<Props> = ({
   const [levelFilter, setLevelFilter] = useState<LogFilter>("all");
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
-  const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
+  const [dismissedIssues, setDismissedIssues] = useState<Set<string>>(() => {
+    try {
+      const keys: unknown = JSON.parse(sessionStorage.getItem(ALLOCATION_DISMISSALS) ?? "[]");
+      if (Array.isArray(keys)) {
+        return new Set(keys.filter((key): key is string => typeof key === "string" && key.startsWith("allocation:")));
+      }
+    } catch {
+      // Dismissals still work when browser storage is unavailable.
+    }
+    return new Set();
+  });
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
   const [dragging, setDragging] = useState(false);
 
@@ -99,6 +121,46 @@ export const DiagnosticsConsole: React.FC<Props> = ({
       ? jobs.find((j) => j.id === selectedWorker.active_job_id) || job
       : job;
   const displayJob = selectedWorkerTab === "all" ? job : workerJob;
+  const workerIssues = useMemo(() => workers.flatMap((worker) => {
+    const issue = workerIssue(worker);
+    return issue ? [issue] : [];
+  }), [workers]);
+  const runtimeIssue = useMemo(() => (
+    runtime.last_error && ["FAILED", "ALLOCATION_LIMITED"].includes(runtime.status) && !workerIssues.length
+      ? { key: JSON.stringify(["runtime", runtime.last_error]), text: runtime.last_error }
+      : null
+  ), [runtime.last_error, runtime.status, workerIssues.length]);
+  const jobIssues = useMemo(() => jobs.flatMap((item) => {
+    if (!item.error_message || !["FAILED", "FAILED_OOM"].includes(item.status)) return [];
+    return [{ key: JSON.stringify([item.id, item.status, item.started_at, item.error_message]), text: item.error_message, job: item }];
+  }), [jobs]);
+  const displayJobIssue = jobIssues.find((issue) => issue.job.id === displayJob?.id);
+  const selectedIssue = selectedWorker ? workerIssue(selectedWorker) : null;
+  const visibleIssue = [
+    displayJobIssue,
+    selectedIssue,
+    ...workerIssues,
+    runtimeIssue,
+  ].find((issue) => issue && !dismissedIssues.has(issue.key));
+
+  useEffect(() => {
+    const activeKeys = new Set([...workerIssues, ...jobIssues].map((issue) => issue.key));
+    if (runtimeIssue) activeKeys.add(runtimeIssue.key);
+    setDismissedIssues((previous) => {
+      const activeDismissals = new Set([...previous].filter((key) => activeKeys.has(key)));
+      return activeDismissals.size === previous.size ? previous : activeDismissals;
+    });
+  }, [workerIssues, jobIssues, runtimeIssue]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ALLOCATION_DISMISSALS, JSON.stringify(
+        [...dismissedIssues].filter((key) => key.startsWith("allocation:")),
+      ));
+    } catch {
+      // Dismissals still work when browser storage is unavailable.
+    }
+  }, [dismissedIssues]);
   const currentLogs = logResult?.jobId === displayJob?.id ? logResult : null;
   const logs = currentLogs?.events ?? EMPTY_LOGS;
   const logError = currentLogs?.error;
@@ -268,11 +330,7 @@ export const DiagnosticsConsole: React.FC<Props> = ({
       ? (displayJob.completed_at || nowSec) - displayJob.started_at
       : null;
 
-  const issueText =
-    displayJob && (displayJob.status === "FAILED" || displayJob.status === "FAILED_OOM")
-      ? displayJob.error_message || selectedWorker?.last_error || runtime.last_error
-      : selectedWorker?.last_error || runtime.last_error;
-  const issueKey = issueText ? `${displayJob?.id || "rt"}:${issueText}` : null;
+  const issueText = visibleIssue?.text;
   const hasCheckpoints = Boolean(displayJob && Object.keys(displayJob.checkpoint_manifest || {}).length > 0);
   const activeJobLabel = displayJob ? formatAssetTitle(displayJob) : "No active job";
 
@@ -473,17 +531,17 @@ export const DiagnosticsConsole: React.FC<Props> = ({
             </div>
           </div>
 
-          {issueText && issueKey !== dismissedBannerKey && (
+          {visibleIssue && (
             <div className="diag-issue-bar">
               <div className="row-gap">
                 <AlertCircle size={14} className="text-err" aria-hidden="true" />
                 <span>
-                  {displayJob?.status === "FAILED_OOM" ? "VRAM limit reached: " : ""}
-                  {issueText}
+                  {visibleIssue === displayJobIssue && displayJob?.status === "FAILED_OOM" ? "VRAM limit reached: " : ""}
+                  {visibleIssue.text}
                 </span>
               </div>
               <div className="row-gap">
-                {displayJob && hasCheckpoints && (displayJob.status === "FAILED" || displayJob.status === "FAILED_OOM") && (
+                {visibleIssue === displayJobIssue && displayJob && hasCheckpoints && (
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
@@ -495,7 +553,7 @@ export const DiagnosticsConsole: React.FC<Props> = ({
                     <span>Resume Checkpoint</span>
                   </button>
                 )}
-                {displayJob && (displayJob.status === "FAILED" || displayJob.status === "FAILED_OOM") && (
+                {visibleIssue === displayJobIssue && displayJob && (
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRetryJob(displayJob)}>
                     <RotateCcw size={13} aria-hidden="true" />
                     <span>Re-queue</span>
@@ -504,7 +562,7 @@ export const DiagnosticsConsole: React.FC<Props> = ({
                 <button
                   type="button"
                   className="om-icon-btn"
-                  onClick={() => setDismissedBannerKey(issueKey)}
+                  onClick={() => setDismissedIssues((previous) => new Set(previous).add(visibleIssue.key))}
                   aria-label="Dismiss error"
                 >
                   <X size={14} aria-hidden="true" />

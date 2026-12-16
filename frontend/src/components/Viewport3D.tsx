@@ -748,7 +748,10 @@ export const Viewport3D: React.FC<Props> = ({
     renderer.shadowMap.enabled = true;
     // PCFShadowMap respects directional light shadow.radius for Shadow Softness control
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    container.appendChild(renderer.domElement);
+    const renderSurface = document.createElement("div");
+    renderSurface.className = "viewport-render-surface";
+    renderSurface.appendChild(renderer.domElement);
+    container.prepend(renderSurface);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -963,21 +966,46 @@ export const Viewport3D: React.FC<Props> = ({
     };
     animate();
 
+    let renderWidth = width;
+    let renderHeight = height;
+    let resizeVersion = 0;
+    const workspace = container.closest(".workspace-main-area");
     const ro = new ResizeObserver(() => {
-      if (!container || !rendererRef.current || !cameraRef.current) return;
-      const w = Math.max(1, container.clientWidth);
-      const h = Math.max(1, container.clientHeight);
-      cameraRef.current.aspect = w / h;
-      cameraRef.current.updateProjectionMatrix();
-      rendererRef.current.setSize(w, h);
-      composerRef.current?.setSize(w, h);
-      beforeComposerRef.current?.setSize(w, h);
-      bloomPassRef.current?.setSize(w, h);
-      renderFrameNow();
+      const version = ++resizeVersion;
+      const resize = () => {
+        if (version !== resizeVersion) return;
+        const w = Math.max(1, container.clientWidth);
+        const h = Math.max(1, container.clientHeight);
+        if (w === renderWidth && h === renderHeight) return;
+
+        // Keep the existing frame through a dock transition. Manual resizing and
+        // split comparison still use the current viewport dimensions immediately.
+        const dockTransitions = compareModeRef.current === "split" ? [] :
+          workspace?.getAnimations({ subtree: true }).filter((animation) => {
+            const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+            return animation instanceof CSSTransition && animation.transitionProperty === "opacity" &&
+              animation.playState === "running" &&
+              target?.matches(".left-workbench:not(.is-resizing), .right-inspector:not(.is-resizing), .diagnostics-dock:not(.is-resizing) > .console-body");
+          }) ?? [];
+        if (dockTransitions.length) {
+          void Promise.allSettled(dockTransitions.map((animation) => animation.finished)).then(resize);
+          return;
+        }
+
+        renderWidth = w;
+        renderHeight = h;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+        composer.setSize(w, h);
+        beforeComposer.setSize(w, h);
+      };
+      resize();
     });
     ro.observe(container);
 
     return () => {
+      resizeVersion++;
       cancelAnimationFrame(animId);
       ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onCanvasPointerDown);
@@ -996,9 +1024,7 @@ export const Viewport3D: React.FC<Props> = ({
       composer.dispose();
       beforeComposer.dispose();
       renderer.dispose();
-      if (renderer.domElement.parentElement === container) {
-        container.removeChild(renderer.domElement);
-      }
+      renderSurface.remove();
     };
   }, [renderFrameNow]);
 
@@ -1322,8 +1348,8 @@ export const Viewport3D: React.FC<Props> = ({
           const canvas = rendererRef.current?.domElement;
           const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
           assetReveal = canvas?.animate(
-            [{ opacity: reducedMotion ? 0.78 : 0.32 }, { opacity: 1 }],
-            { duration: reducedMotion ? 90 : 240, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+            [{ opacity: reducedMotion ? 0.65 : 0.32 }, { opacity: 1 }],
+            { duration: reducedMotion ? 140 : 300, easing: "ease-out" },
           );
         } catch (err) {
           setLoadErr(
