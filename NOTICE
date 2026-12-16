@@ -1,0 +1,15 @@
+OpenMesh Studio
+Copyright 2026 OpenMesh contributors.
+
+The Apache-2.0 license in LICENSE applies only to original OpenMesh source
+and documentation, unless a file or component states otherwise. See
+THIRD_PARTY_LICENSES.md and docs/model-licenses.md.
+
+The runtime image fetches and includes ComfyUI at commit
+96489a738aa2b10cf8505d63348543d5d9e0595a. ComfyUI is GPL-3.0-or-later; its
+upstream LICENSE file is retained in /opt/comfyui_src/LICENSE in the runtime
+image. Distribution of an image containing it must satisfy GPL source and
+notice obligations. This notice does not relicense ComfyUI or make the image
+Apache-2.0-only.
+
+DINOv3 model materials are governed by Meta's DINOv3 License, not Apache-2.0.
