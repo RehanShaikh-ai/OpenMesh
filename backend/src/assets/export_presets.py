@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import struct
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -13,7 +14,7 @@ import trimesh
 from PIL import Image
 
 from src.assets.glb_validator import CHUNK_BIN, CHUNK_JSON, GLTF_MAGIC, validate_glb_file
-from src.assets.mesh_metrics import weld_spatial_mesh
+from src.assets.mesh_metrics import compute_mesh_quality_metrics, topology_regression, weld_spatial_mesh
 from src.assets.meshopt_simplifier import (
     MeshoptSimplifyOptions,
     simplify_glb_with_meshoptimizer,
@@ -297,6 +298,8 @@ def generate_export_preset(
     tangent_weight: float = 0.25,
 ) -> dict[str, Any]:
     """Create a local $0-GPU derivative GLB with UV-preserving decimation, resized PBR maps, and optional transform/LookDev."""
+    if master_glb_path.resolve() == output_path.resolve():
+        raise ValueError("A preset export requires a separate output GLB.")
     if preset_key not in EXPORT_PRESETS:
         raise ValueError(f"Unknown export preset '{preset_key}'. Supported: {list(EXPORT_PRESETS)}")
     preset = EXPORT_PRESETS[preset_key]
@@ -358,23 +361,35 @@ def generate_export_preset(
 
         raw_glb = trimesh.exchange.gltf.export_glb(scene_or_mesh, include_normals=True)
 
-    resized_glb = _resize_glb_textures_in_place(raw_glb, preset.max_texture_size)
-
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(resized_glb)
+    with tempfile.TemporaryDirectory(dir=output_path.parent, prefix=".export-") as temp_dir:
+        candidate = Path(temp_dir) / output_path.name
+        candidate.write_bytes(raw_glb)
+        source_topology = compute_mesh_quality_metrics(master_glb_path, include_uv=False)
+        simplified_topology = compute_mesh_quality_metrics(candidate, include_uv=False)
+        issue = topology_regression(source_topology, simplified_topology)
+        if issue:
+            limitations = [f"Kept the original geometry because simplification {issue}."]
+            raw_glb = master_glb_path.read_bytes()
+            result_error = None
+        if source_topology["severely_perforated"]:
+            limitations.append("The original mesh has widespread open boundaries.")
 
-    # Apply binary-safe transform and/or LookDev refinement AFTER export so KHR_materials_* extensions survive intact
-    if transform_config is not None:
-        from src.assets.transform_processor import apply_transform_to_glb
+        candidate.write_bytes(_resize_glb_textures_in_place(raw_glb, preset.max_texture_size))
 
-        apply_transform_to_glb(output_path, output_path, transform_config)
+        # Apply binary-safe transform and LookDev after reducing textures.
+        if transform_config is not None:
+            from src.assets.transform_processor import apply_transform_to_glb
 
-    if look_config is not None:
-        from src.assets.material_refiner import refine_glb_materials
+            apply_transform_to_glb(candidate, candidate, transform_config)
 
-        refine_glb_materials(output_path, output_path, look_config_to_refine_options(look_config))
+        if look_config is not None:
+            from src.assets.material_refiner import refine_glb_materials
 
-    report = validate_glb_file(output_path, require_textures=False)
+            refine_glb_materials(candidate, candidate, look_config_to_refine_options(look_config))
+
+        report = validate_glb_file(candidate, require_textures=False)
+        candidate.replace(output_path)
     target_met = report.face_count <= int(preset.target_faces * 1.05)
     return {
         "preset": preset.key,
@@ -395,4 +410,5 @@ def generate_export_preset(
         "simplification_backend": resolved_backend,
         "target_error": resolved_target_error if resolved_backend == "meshoptimizer" else None,
         "result_error": result_error,
+        "topology": {"source": source_topology, "simplified_candidate": simplified_topology},
     }

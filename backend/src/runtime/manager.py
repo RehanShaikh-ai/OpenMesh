@@ -18,7 +18,7 @@ from src.assets.glb_validator import GLBValidationError, build_quality_audit, va
 from src.assets.hard_surface_refiner import refine_hard_surface_glb
 from src.assets.intermediate_cache import IntermediateCacheManager, compute_params_hash
 from src.assets.material_refiner import refine_glb_materials
-from src.assets.mesh_metrics import compare_glb_metrics, compute_mesh_quality_metrics
+from src.assets.mesh_metrics import compare_glb_metrics, compute_mesh_quality_metrics, topology_regression
 from src.assets.transform_processor import apply_transform_to_glb, detect_upright_orientation, get_glb_dimensions
 from src.config import (
     CCU_SHUTDOWN_RESERVE,
@@ -3227,18 +3227,52 @@ class StudioManager:
                     f"Transferred GLB SHA256 mismatch (expected {expected_glb_sha}, got {glb_report.sha256})"
                 )
 
+            mesh_metrics = None
+            try:
+                mesh_metrics = await asyncio.to_thread(compute_mesh_quality_metrics, local_master_glb)
+            except Exception as exc:
+                self.db.append_job_event(job_id, "mesh_audit_unavailable", f"Could not inspect worker mesh topology: {exc}", level="WARN")
+
             req_alpha = str((job.get("params") or {}).get("alpha_mode") or "AUTO").upper()
             transparency_report: dict[str, Any] | None = None
             if req_alpha != "OPAQUE":
                 t_mode_map = {"AUTO": "auto", "MASK": "mask", "BLEND": "blend"}
                 t_mode = t_mode_map.get(req_alpha, "auto")
-                t_rep = await asyncio.to_thread(
-                    repair_glb_transparency_file,
-                    local_master_glb,
-                    transparency_mode=t_mode,
-                )
-                transparency_report = {k: v for k, v in t_rep.items() if k != "glb_report"}
-                glb_report = await asyncio.to_thread(validate_glb_file, local_master_glb, require_textures=True)
+                with tempfile.TemporaryDirectory(dir=asset_dir, prefix=".alpha-") as temp_dir:
+                    candidate = Path(temp_dir) / "master.glb"
+                    t_rep = await asyncio.to_thread(
+                        repair_glb_transparency_file, local_master_glb, candidate, transparency_mode=t_mode,
+                    )
+                    transparency_report = {k: v for k, v in t_rep.items() if k != "glb_report"}
+                    candidate_report = await asyncio.to_thread(validate_glb_file, candidate, require_textures=True)
+                    issue = None
+                    if candidate_report.face_count != glb_report.face_count:
+                        issue = "changed the triangle count"
+                    elif t_rep.get("materials_separated"):
+                        if mesh_metrics is None:
+                            issue = "could not be checked against the original topology"
+                        else:
+                            try:
+                                candidate_topology = await asyncio.to_thread(
+                                    compute_mesh_quality_metrics, candidate, include_uv=False,
+                                )
+                                transparency_report["candidate_topology"] = candidate_topology
+                                issue = topology_regression(mesh_metrics, candidate_topology)
+                            except Exception:
+                                issue = "could not be checked against the original topology"
+                    if issue:
+                        transparency_report["rejection_reason"] = issue
+                        self.db.append_job_event(job_id, "alpha_repair_rejected", f"Kept the worker GLB because alpha separation {issue}.", level="WARN")
+                    elif candidate_report.sha256 != glb_report.sha256:
+                        # Keep the exact verified download when alpha preparation changes the GLB.
+                        original = asset_dir / f"worker-{glb_report.sha256}.glb"
+                        if not original.exists():
+                            preserved = Path(temp_dir) / "original.glb"
+                            await asyncio.to_thread(shutil.copyfile, local_master_glb, preserved)
+                            preserved.replace(original)
+                        transparency_report["worker_original"] = original.name
+                        candidate.replace(local_master_glb)
+                        glb_report = candidate_report
 
             # Optional non-destructive auto-orientation & ground-plane alignment (master.glb stays intact)
             try:
@@ -3268,10 +3302,6 @@ class StudioManager:
                 pass
 
             worker_telemetry = completion_ev.get("worker_telemetry") or {}
-            try:
-                mesh_metrics = await asyncio.to_thread(compute_mesh_quality_metrics, local_master_glb)
-            except Exception:
-                mesh_metrics = None
             quality_audit = build_quality_audit(
                 requested_params=job["params"],
                 worker_telemetry=worker_telemetry,

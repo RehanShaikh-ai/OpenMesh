@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,7 @@ import numpy as np
 import trimesh
 
 from src.assets.glb_validator import validate_glb_file
-from src.assets.mesh_metrics import compare_glb_metrics, weld_spatial_mesh
+from src.assets.mesh_metrics import compare_glb_metrics, topology_regression, weld_spatial_mesh
 
 
 def _build_welded_adjacency(
@@ -384,6 +385,8 @@ def refine_hard_surface_glb(
 ) -> dict[str, Any]:
     """Apply conservative local CPU ($0 GPU) plane/cylinder/straight-edge fitting to a GLB.
     Preserves PBR textures, UV coordinates, and automatically falls back if deviation exceeds max_deviation_ratio."""
+    if input_glb.resolve() == output_glb.resolve():
+        raise ValueError("Hard-surface refinement requires a separate output GLB.")
     scene_or_mesh = trimesh.load(str(input_glb), force="scene", process=False)
     if isinstance(scene_or_mesh, trimesh.Scene):
         geoms = [(k, g) for k, g in scene_or_mesh.geometry.items() if isinstance(g, trimesh.Trimesh) and len(g.faces) > 0]
@@ -437,30 +440,30 @@ def refine_hard_surface_glb(
         geom.vertices = new_orig_v
 
     output_glb.parent.mkdir(parents=True, exist_ok=True)
-    raw_glb = trimesh.exchange.gltf.export_glb(scene_or_mesh)
-    output_glb.write_bytes(raw_glb)
+    with tempfile.TemporaryDirectory(dir=output_glb.parent, prefix=".refine-") as temp_dir:
+        candidate = Path(temp_dir) / output_glb.name
+        candidate.write_bytes(trimesh.exchange.gltf.export_glb(scene_or_mesh))
 
-    comparison = compare_glb_metrics(input_glb, output_glb)
-    p95_dev = float(comparison["deltas"]["p95_surface_distance_ratio"])
-    before_deg = int(comparison["before"]["degenerate_faces"])
-    after_deg = int(comparison["after"]["degenerate_faces"])
+        comparison = compare_glb_metrics(input_glb, candidate)
+        p95_dev = float(comparison["deltas"]["p95_surface_distance_ratio"])
 
-    accepted = True
-    rejection_reason: str | None = None
-    if p95_dev > max_deviation_ratio:
-        accepted = False
-        rejection_reason = f"Safety guard rejected refinement: p95 surface deviation {p95_dev:.5f} > limit {max_deviation_ratio:.5f}"
-    elif after_deg > before_deg + 5:
-        accepted = False
-        rejection_reason = f"Safety guard rejected refinement: degenerate faces increased ({before_deg} -> {after_deg})"
+        rejection_reason: str | None = None
+        topology_issue = topology_regression(comparison["before"], comparison["after"])
+        if topology_issue:
+            rejection_reason = f"Safety guard rejected refinement: it {topology_issue}."
+        elif p95_dev > max_deviation_ratio:
+            rejection_reason = f"Safety guard rejected refinement: p95 surface deviation {p95_dev:.5f} > limit {max_deviation_ratio:.5f}"
 
-    if not accepted:
-        shutil.copy2(input_glb, output_glb)
-        comparison = compare_glb_metrics(input_glb, output_glb)
+        if rejection_reason:
+            shutil.copy2(input_glb, candidate)
+            comparison["rejected_candidate"] = comparison["after"]
+            comparison["after"] = comparison["before"]
+            comparison["deltas"] = dict.fromkeys(comparison["deltas"], 0)
 
-    report = validate_glb_file(output_glb, require_textures=False)
+        report = validate_glb_file(candidate, require_textures=False)
+        candidate.replace(output_glb)
     return {
-        "accepted": accepted,
+        "accepted": rejection_reason is None,
         "rejection_reason": rejection_reason,
         "stats": stats,
         "comparison": comparison,

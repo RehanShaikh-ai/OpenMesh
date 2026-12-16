@@ -5,6 +5,7 @@ import ctypes.util
 import json
 import os
 import struct
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -428,6 +429,15 @@ def simplify_glb_with_meshoptimizer(
     if not tri_primitives:
         raise ValueError(f"GLB contains no triangle primitives: {input_glb_path}")
 
+    accessor_uses: Counter[int] = Counter()
+    for mesh in meshes:
+        for prim in mesh.get("primitives") or []:
+            accessor_uses.update(int(idx) for idx in (prim.get("attributes") or {}).values())
+            if "indices" in prim:
+                accessor_uses[int(prim["indices"])] += 1
+            for target in prim.get("targets") or []:
+                accessor_uses.update(int(idx) for idx in target.values())
+
     flags = 0
     if opts.lock_border:
         flags |= MESHOPT_SIMPLIFY_LOCK_BORDER
@@ -469,9 +479,11 @@ def simplify_glb_with_meshoptimizer(
         else:
             prim_target_faces = max(4, int(target_faces))
 
-        if orig_faces <= prim_target_faces:
+        if orig_faces <= prim_target_faces or prim.get("targets"):
             total_new_faces += orig_faces
             total_new_vertices += orig_v_count
+            if orig_faces > prim_target_faces:
+                prim_notes.append("Kept an original primitive to preserve its morph targets.")
             continue
 
         # Read all primitive attribute buffers as raw rows + metadata
@@ -693,7 +705,7 @@ def simplify_glb_with_meshoptimizer(
             "count": int(len(idx_out)),
             "type": "SCALAR",
         }
-        if "indices" in prim:
+        if "indices" in prim and accessor_uses[int(prim["indices"])] == 1:
             accessors[int(prim["indices"])] = new_idx_acc
         else:
             prim["indices"] = len(accessors)
@@ -720,7 +732,12 @@ def simplify_glb_with_meshoptimizer(
             buffer_views.append({"buffer": 0, "byteOffset": 0, "byteLength": int(remapped.nbytes), "target": 34962})
             bv_payloads.append(remapped.tobytes())
 
-            acc = accessors[acc_idx]
+            acc = dict(accessors[acc_idx])
+            if accessor_uses[acc_idx] > 1:
+                attrs[attr_name] = len(accessors)
+                accessors.append(acc)
+            else:
+                accessors[acc_idx] = acc
             acc["bufferView"] = bv_idx
             acc["byteOffset"] = 0
             acc["count"] = unique_v_count

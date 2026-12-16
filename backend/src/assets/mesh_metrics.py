@@ -5,6 +5,8 @@ from typing import Any
 
 import numpy as np
 import trimesh
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 
@@ -13,8 +15,12 @@ def load_combined_trimesh(glb_path: Path) -> trimesh.Trimesh:
     loaded = trimesh.load(str(glb_path), force="scene", process=False)
     meshes: list[trimesh.Trimesh] = []
     if isinstance(loaded, trimesh.Scene):
-        for name, geom in loaded.geometry.items():
+        for node in loaded.graph.nodes_geometry:
+            transform, name = loaded.graph[node]
+            geom = loaded.geometry[name]
             if isinstance(geom, trimesh.Trimesh) and len(geom.faces) > 0 and len(geom.vertices) > 0:
+                if not np.array_equal(transform, np.eye(4)):
+                    geom = geom.copy().apply_transform(transform)
                 meshes.append(geom)
     elif isinstance(loaded, trimesh.Trimesh) and len(loaded.faces) > 0:
         meshes.append(loaded)
@@ -135,7 +141,7 @@ def _compute_uv_utilization(uv: np.ndarray | None, faces: np.ndarray, grid_res: 
     return round(util_pct, 2), round(oob, 6)
 
 
-def compute_mesh_quality_metrics(glb_path: Path) -> dict[str, Any]:
+def compute_mesh_quality_metrics(glb_path: Path, *, include_uv: bool = True) -> dict[str, Any]:
     """Compute quantitative hard-surface geometry, topology, and UV quality metrics for a GLB file."""
     mesh = load_combined_trimesh(glb_path)
     orig_v = np.asarray(mesh.vertices, dtype=np.float64)
@@ -156,7 +162,7 @@ def compute_mesh_quality_metrics(glb_path: Path) -> dict[str, Any]:
     cross = np.cross(e0, v2 - v0)
     double_area = np.linalg.norm(cross, axis=1)
     areas = 0.5 * double_area
-    degenerate_faces = int(np.sum(areas <= 1e-12 * (diag_safe ** 2)))
+    degenerate_faces = len(orig_f) - len(welded_f) + int(np.sum(areas <= 1e-12 * diag_safe**2))
 
     len2_sum = np.sum(e0 * e0, axis=1) + np.sum(e1 * e1, axis=1) + np.sum(e2 * e2, axis=1)
     aspect_quality = (4.0 * np.sqrt(3.0) * areas) / np.maximum(len2_sum, 1e-18)
@@ -183,7 +189,7 @@ def compute_mesh_quality_metrics(glb_path: Path) -> dict[str, Any]:
     sorted_faces = face_ids[order]
 
     diff_mask = np.empty(len(sorted_edges), dtype=bool)
-    diff_mask[0] = True
+    diff_mask[:1] = True
     diff_mask[1:] = np.any(sorted_edges[1:] != sorted_edges[:-1], axis=1)
     group_starts = np.flatnonzero(diff_mask)
     group_counts = np.diff(np.append(group_starts, len(sorted_edges)))
@@ -195,6 +201,26 @@ def compute_mesh_quality_metrics(glb_path: Path) -> dict[str, Any]:
     non_manifold_edges = int(np.sum(group_counts > 2))
     manifold_edge_ratio = float(interior_edges / max(1, total_unique_edges))
     watertight = bool(total_unique_edges > 0 and boundary_edges == 0 and non_manifold_edges == 0)
+    boundary_pairs = sorted_edges[group_starts[group_counts == 1]]
+    boundary_length = float(np.linalg.norm(welded_v[boundary_pairs[:, 0]] - welded_v[boundary_pairs[:, 1]], axis=1).sum())
+    boundary_ratio = boundary_edges / max(1, total_unique_edges)
+    boundary_length_ratio = boundary_length / diag_safe
+    boundary_components = 0
+    if boundary_edges:
+        boundary_vertices, boundary_indices = np.unique(boundary_pairs, return_inverse=True)
+        a, b = boundary_indices.reshape(-1, 2).T
+        graph = coo_matrix((np.ones(len(a), dtype=bool), (a, b)), shape=(len(boundary_vertices),) * 2)
+        boundary_components = connected_components(graph.tocsr(), directed=False, return_labels=False)
+
+    # Connect consecutive incident faces, including all faces at a non-manifold edge.
+    adjacent = ~diff_mask[1:]
+    a, b = sorted_faces[:-1][adjacent], sorted_faces[1:][adjacent]
+    graph = coo_matrix((np.ones(len(a), dtype=bool), (a, b)), shape=(len(welded_f),) * 2)
+    component_count, labels = connected_components(graph.tocsr(), directed=False)
+    component_faces = np.bincount(labels)
+    interior_starts = group_starts[interior_mask]
+    forward = edge_pairs[order, 0] < edge_pairs[order, 1]
+    inconsistent_edges = int(np.count_nonzero(forward[interior_starts] == forward[interior_starts + 1]))
 
     # Dihedral angles on interior 2-face edges
     sharp_edge_ratio_30deg = 0.0
@@ -218,8 +244,11 @@ def compute_mesh_quality_metrics(glb_path: Path) -> dict[str, Any]:
         if len(flat_angles) > 0:
             planar_patch_normal_std_deg = float(np.sqrt(np.mean(flat_angles ** 2)))
 
-    uv = getattr(mesh.visual, "uv", None)
-    uv_util_pct, uv_oob_ratio = _compute_uv_utilization(uv, orig_f)
+    uv_metrics = {}
+    if include_uv:
+        uv = getattr(mesh.visual, "uv", None)
+        uv_util_pct, uv_oob_ratio = _compute_uv_utilization(uv, orig_f)
+        uv_metrics = {"uv_utilization_pct": uv_util_pct, "uv_out_of_bounds_ratio": uv_oob_ratio}
     uv_seam_overhead_pct = float(((len(orig_v) - len(welded_v)) / max(1, len(welded_v))) * 100.0)
 
     return {
@@ -230,7 +259,20 @@ def compute_mesh_quality_metrics(glb_path: Path) -> dict[str, Any]:
         "watertight": watertight,
         "manifold_edge_ratio": round(manifold_edge_ratio, 5),
         "boundary_edges": boundary_edges,
+        "boundary_components": int(boundary_components),
+        "boundary_edge_ratio": round(boundary_ratio, 6),
+        "boundary_length_to_diagonal": round(boundary_length_ratio, 6),
+        "severely_perforated": bool(
+            boundary_edges >= 24 and (
+                (boundary_ratio >= 0.02 and boundary_components >= 8)
+                or (boundary_length_ratio >= 2 and boundary_components >= 24)
+            )
+        ),
+        "connected_components": int(component_count),
+        "largest_component_faces": int(component_faces.max(initial=0)),
         "non_manifold_edges": non_manifold_edges,
+        "inconsistent_winding_edges": inconsistent_edges,
+        "winding_consistent": inconsistent_edges == 0,
         "degenerate_faces": degenerate_faces,
         "mean_triangle_aspect_quality": round(mean_aspect_quality, 4),
         "sharp_edge_ratio_30deg": round(sharp_edge_ratio_30deg, 5),
@@ -238,10 +280,32 @@ def compute_mesh_quality_metrics(glb_path: Path) -> dict[str, Any]:
         "dihedral_p90_deg": round(dihedral_p90_deg, 3),
         "dihedral_p95_deg": round(dihedral_p95_deg, 3),
         "planar_patch_normal_std_deg": round(planar_patch_normal_std_deg, 4),
-        "uv_utilization_pct": uv_util_pct,
-        "uv_out_of_bounds_ratio": uv_oob_ratio,
+        **uv_metrics,
         "uv_seam_vertex_overhead_pct": round(uv_seam_overhead_pct, 2),
     }
+
+
+def topology_regression(before: dict[str, Any], after: dict[str, Any]) -> str | None:
+    """Identify new openings while allowing existing open surfaces and material seams."""
+    if before["boundary_edges"] == 0 and after["boundary_edges"] > 0:
+        return "opened a mesh that previously had no open boundaries"
+    if after["connected_components"] < before["connected_components"]:
+        return "removed or merged separate mesh components"
+    if before["watertight"] and not after["watertight"]:
+        return "made a watertight mesh non-manifold"
+    if before["boundary_edges"] == 0 and after["non_manifold_edges"] > max(
+        before["non_manifold_edges"] + 16, before["non_manifold_edges"] * 2,
+    ):
+        return "substantially increased non-manifold edges"
+    if not before["severely_perforated"] and after["severely_perforated"]:
+        return "introduced widespread open boundaries"
+    if after["boundary_length_to_diagonal"] > before["boundary_length_to_diagonal"] * 1.15 + 0.01:
+        return "increased the total length of open boundaries"
+    if after["degenerate_faces"] > before["degenerate_faces"] + 5:
+        return "increased the number of degenerate triangles"
+    if before["winding_consistent"] and not after["winding_consistent"]:
+        return "introduced inconsistent face winding"
+    return None
 
 
 def _point_to_mesh_distances(points: np.ndarray, mesh: trimesh.Trimesh, k_cand: int = 8) -> np.ndarray:

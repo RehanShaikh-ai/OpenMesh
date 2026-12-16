@@ -1513,8 +1513,14 @@ export const Viewport3D: React.FC<Props> = ({
   };
 
   const qr = job?.quality_report;
+  const meshMetrics = qr?.mesh_metrics;
+  const qualityWarnings = [...(qr?.quality_warnings ?? [])];
+  if (meshMetrics && meshMetrics.severely_perforated === undefined &&
+      meshMetrics.boundary_edges >= 24 && meshMetrics.boundary_edges / Math.max(1, meshMetrics.face_count) >= 0.1) {
+    qualityWarnings.push(`Mesh geometry has widespread openings (${meshMetrics.boundary_edges.toLocaleString()} open edges). Inspect it in Clay or Wire.`);
+  }
   const warningKey =
-    job && qr && qr.quality_warnings.length > 0 ? `${job.id}:${qr.quality_warnings.join("|")}` : "";
+    job && qualityWarnings.length > 0 ? `${job.id}:${qualityWarnings.join("|")}` : "";
   const showWarnings = Boolean(warningKey && !dismissedWarnings[warningKey]);
   const activeChannelMeta = CHANNEL_MODES.find((m) => m.key === shading);
 
@@ -1564,7 +1570,7 @@ export const Viewport3D: React.FC<Props> = ({
           {glbUrl && showWarnings && qr && (
             <div className="viewport-warning-strip" role="status">
               <AlertTriangle size={13} className="text-warn" />
-              <div className="warning-strip-text">{qr.quality_warnings.join(" · ")}</div>
+              <div className="warning-strip-text">{qualityWarnings.join(" · ")}</div>
               <button
                 type="button"
                 className="icon-btn-xs"

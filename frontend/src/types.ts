@@ -313,6 +313,12 @@ export interface MeshQualityMetrics {
   watertight: boolean;
   manifold_edge_ratio: number;
   boundary_edges: number;
+  boundary_components?: number;
+  boundary_edge_ratio?: number;
+  boundary_length_to_diagonal?: number;
+  severely_perforated?: boolean;
+  connected_components?: number;
+  inconsistent_winding_edges?: number;
   non_manifold_edges: number;
   degenerate_faces: number;
   mean_triangle_aspect_quality: number;

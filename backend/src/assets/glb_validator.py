@@ -293,6 +293,11 @@ def build_quality_audit(
     req_faces = int(requested_params.get("target_faces", 1_000_000))
 
     warnings: list[str] = []
+    if mesh_metrics and mesh_metrics.get("severely_perforated"):
+        warnings.append(
+            f"Mesh geometry has widespread openings ({mesh_metrics['boundary_edges']:,} open edges). "
+            "Inspect the master in Clay or Wire before using it."
+        )
     if eff_res is not None and eff_res < req_res:
         raw_toks = worker_telemetry.get("raw_tokens_at_target")
         warnings.append(
