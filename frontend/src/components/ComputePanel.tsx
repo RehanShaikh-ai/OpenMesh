@@ -36,6 +36,8 @@ interface Props {
   activeRunningJob: JobRecord | null;
   jobs: JobRecord[];
   intermediateCache?: IntermediateCacheSummary;
+  stoppingAll: boolean;
+  onStoppingAllChange: (pending: boolean) => void;
   onOpenSettings: () => void;
   onRetryJob: (job: JobRecord) => void;
   onRefresh: () => Promise<void>;
@@ -59,6 +61,8 @@ export const ComputePanel: React.FC<Props> = ({
   activeRunningJob,
   jobs,
   intermediateCache,
+  stoppingAll,
+  onStoppingAllChange,
   onOpenSettings,
   onRetryJob,
   onRefresh,
@@ -66,6 +70,7 @@ export const ComputePanel: React.FC<Props> = ({
 }) => {
   const [selectedGpu, setSelectedGpu] = useState<GpuType>(settings.preferred_gpu || "L4");
   const [busy, setBusy] = useState(false);
+  const [stoppingWorkers, setStoppingWorkers] = useState<Record<string, boolean>>({});
   const [workerBusyId, setWorkerBusyId] = useState<string | null>(null);
   const [expandedWorkers, setExpandedWorkers] = useState<Record<string, boolean>>({});
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
@@ -111,6 +116,9 @@ export const ComputePanel: React.FC<Props> = ({
     runtime.status === "ALLOCATING" ||
     runtime.status === "BOOTSTRAPPING" ||
     runtime.status === "DISCONNECTING";
+  const poolStopping = stoppingAll || runtime.status === "DISCONNECTING";
+  const canStopPool = isConnected || isTransitioning ||
+    workers.some((w) => w.status === "FAILED" || w.status === "ALLOCATION_LIMITED");
   const countdown =
     runtime.status === "ACTIVE_IDLE" && !settings.keep_gpu_warm
       ? formatCountdown(runtime.idle_deadline_at, nowSec)
@@ -139,21 +147,31 @@ export const ComputePanel: React.FC<Props> = ({
       });
       await onRefresh();
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      await reportConnectionError(e);
     } finally {
       setBusy(false);
     }
   };
 
+  const reportConnectionError = async (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    const snapshot = await studioApi.listWorkers().catch(() => null);
+    if (snapshot?.workers.some((w) => w.last_error === message && ["ALLOCATION_LIMITED", "FAILED"].includes(w.status))) {
+      await onRefresh();
+    } else {
+      onError(message);
+    }
+  };
+
   const handleDisconnect = async () => {
-    setBusy(true);
+    onStoppingAllChange(true);
     try {
       await studioApi.disconnectAllWorkers();
       await onRefresh();
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      onStoppingAllChange(false);
     }
   };
 
@@ -162,16 +180,19 @@ export const ComputePanel: React.FC<Props> = ({
       onOpenSettings();
       return;
     }
-    setWorkerBusyId(workerId);
+    if (action === "disconnect") setStoppingWorkers((previous) => ({ ...previous, [workerId]: true }));
+    else setWorkerBusyId(workerId);
     try {
       if (action === "connect") await studioApi.connectWorker(workerId, selectedGpu);
       else if (action === "disconnect") await studioApi.disconnectWorker(workerId);
       else await studioApi.reconnectWorker(workerId);
       await onRefresh();
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      if (action === "connect") await reportConnectionError(e);
+      else onError(e instanceof Error ? e.message : String(e));
     } finally {
-      setWorkerBusyId(null);
+      if (action === "disconnect") setStoppingWorkers((previous) => ({ ...previous, [workerId]: false }));
+      else setWorkerBusyId(null);
     }
   };
 
@@ -242,7 +263,7 @@ export const ComputePanel: React.FC<Props> = ({
             )}
           </div>
 
-          {(runtime.pool_notice || runtime.status_detail) && (
+          {poolStopping ? <p className="field-hint" role="status">Stopping GPU…</p> : (runtime.pool_notice || runtime.status_detail) && (
             <p className="field-hint">{runtime.pool_notice || runtime.status_detail}</p>
           )}
 
@@ -280,7 +301,7 @@ export const ComputePanel: React.FC<Props> = ({
             <select
               className="select-sm"
               value={selectedGpu}
-              disabled={isTransitioning || busy}
+              disabled={isTransitioning || busy || stoppingAll}
               onChange={(e) => {
                 const g = e.target.value as GpuType;
                 setSelectedGpu(g);
@@ -294,12 +315,12 @@ export const ComputePanel: React.FC<Props> = ({
               <option value="T4">NVIDIA T4 (16 GB)</option>
             </select>
 
-            {!isConnected ? (
+            {!canStopPool ? (
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => void handleConnect()}
-                disabled={busy || isTransitioning}
+                disabled={busy || isTransitioning || stoppingAll}
               >
                 {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Zap size={14} />}
                 <span>{googleAuthenticated ? `Connect${execMode === "parallel" ? ` (${targetWorkers})` : ""}` : "Sign In"}</span>
@@ -309,10 +330,10 @@ export const ComputePanel: React.FC<Props> = ({
                 type="button"
                 className="btn btn-danger btn-sm"
                 onClick={() => void handleDisconnect()}
-                disabled={busy || isTransitioning}
+                disabled={poolStopping}
               >
-                {busy || isTransitioning ? <Loader2 size={14} className="spin" /> : <Power size={14} />}
-                <span>Stop All</span>
+                {poolStopping ? <Loader2 size={14} className="spin" /> : <Power size={14} />}
+                <span>{poolStopping ? "Stopping…" : "Stop All"}</span>
               </button>
             )}
           </div>
@@ -326,6 +347,7 @@ export const ComputePanel: React.FC<Props> = ({
                 const lockedByStandard = execMode === "standard" && idx > 0 && !wActive;
                 const wExpanded = Boolean(expandedWorkers[w.worker_id]);
                 const wBusy = workerBusyId === w.worker_id;
+                const wStopping = stoppingWorkers[w.worker_id] || w.status === "DISCONNECTING" || (stoppingAll && wActive);
                 const wDot =
                   w.status === "ACTIVE_IDLE"
                     ? "dot-ok"
@@ -360,20 +382,20 @@ export const ComputePanel: React.FC<Props> = ({
                             {w.loaded_models[0]}
                           </span>
                         )}
-                        {wActive ? (
+                        {wActive || wStopping ? (
                           <button
                             type="button"
                             className="btn btn-ghost btn-xs"
-                            disabled={wBusy}
+                            disabled={wStopping}
                             onClick={() => void handleWorkerAction(w.worker_id, "disconnect")}
                           >
-                            {wBusy ? <Loader2 size={12} className="spin" /> : "Stop"}
+                            {wStopping ? "Stopping…" : "Stop"}
                           </button>
                         ) : (
                           <button
                             type="button"
                             className="btn btn-ghost btn-xs"
-                            disabled={wBusy || lockedByStandard}
+                            disabled={wBusy || lockedByStandard || poolStopping}
                             title={lockedByStandard ? "Switch to Parallel or Adaptive to start extra workers" : "Start worker"}
                             onClick={() => void handleWorkerAction(w.worker_id, "connect")}
                           >
@@ -405,7 +427,7 @@ export const ComputePanel: React.FC<Props> = ({
                         </div>
                         {w.status_detail && <div className="muted-xs">{w.status_detail}</div>}
                         {w.last_error && <div className="text-err-xs">{w.last_error}</div>}
-                        {wActive && (
+                        {wActive && !wStopping && !["ALLOCATING", "BOOTSTRAPPING"].includes(w.status) && (
                           <div className="worker-diag-actions">
                             <button
                               type="button"

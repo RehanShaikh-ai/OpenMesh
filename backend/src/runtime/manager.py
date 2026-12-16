@@ -144,6 +144,7 @@ class StudioManager:
         self._runtime_lock = asyncio.Lock()
         self._ccu_lock = asyncio.Lock()
         self._worker_locks: dict[str, asyncio.Lock] = {wid: asyncio.Lock() for wid in WORKER_IDS}
+        self._worker_stops: dict[str, asyncio.Task[dict[str, Any]]] = {}
         self._queue_wakeup = asyncio.Event()
         self._bg_tasks: list[asyncio.Task[Any]] = []
         self._worker_tasks: dict[str, asyncio.Task[Any]] = {}
@@ -298,7 +299,8 @@ class StudioManager:
         agg_idle = min(idle_deadlines) if (active and all(w["status"] == "ACTIVE_IDLE" for w in active) and idle_deadlines) else None
 
         active_job_id = next((w["active_job_id"] for w in active if w.get("active_job_id")), None)
-        last_err = next((w["last_error"] for w in workers if w.get("last_error") and w["status"] in ("FAILED", "ALLOCATION_LIMITED")), rt.get("last_error") if agg_status == "FAILED" else None)
+        last_err = next((w["last_error"] for w in workers if w.get("last_error") and w["status"] in ("FAILED", "ALLOCATION_LIMITED")), None)
+        limited = next((w for w in workers if w["status"] == "ALLOCATION_LIMITED"), None)
 
         updates: dict[str, Any] = {
             "status": agg_status,
@@ -318,6 +320,12 @@ class StudioManager:
             "target_workers": int(settings.get("target_workers", 1)),
             "active_workers_count": len(active),
         }
+        if limited:
+            updates["pool_notice"] = f"{limited['worker_id']} paused by Colab allocation limit."
+        elif "paused by Colab allocation limit" in (rt.get("pool_notice") or ""):
+            updates["pool_notice"] = None
+        if agg_status == "DISCONNECTING":
+            updates["status_detail"] = next(w["status_detail"] for w in workers if w["status"] == "DISCONNECTING")
         if active:
             updates["connected_at"] = rt.get("connected_at") or min(float(w.get("connected_at") or time.time()) for w in active)
             updates["last_active_at"] = max(float(w.get("last_active_at") or time.time()) for w in active)
@@ -373,7 +381,7 @@ class StudioManager:
         except ColabCLIError:
             list_failed = True
 
-        if list_failed or not live_names:
+        if list_failed:
             try:
                 has_legacy = await self.cli.has_session(LEGACY_COLAB_SESSION_NAME)
                 probe_nonexistent = await self.cli.has_session("__openmesh_probe_nonexistent__")
@@ -871,6 +879,8 @@ class StudioManager:
         async with self._worker_locks[worker_id]:
             settings = self.db.get_settings()
             w = self.db.get_worker(worker_id)
+            if worker_id in self._worker_stops or self._runtime_lock.locked():
+                return w
             gpu = (gpu_type or w.get("gpu_type") or settings.get("preferred_gpu") or "L4").upper()
             if gpu not in SUPPORTED_GPUS:
                 raise ValueError(f"Unsupported GPU '{gpu}'. Supported: {SUPPORTED_GPUS}")
@@ -882,7 +892,10 @@ class StudioManager:
             if graceful_on_limit and cooldown_until and time.time() < float(cooldown_until):
                 return w
 
-            active_before = [x for x in self.db.list_workers() if x["status"] in ACTIVE_WORKER_STATUSES]
+            active_before = [
+                x for x in self.db.list_workers()
+                if x["status"] in ACTIVE_WORKER_STATUSES or x["status"] == "DISCONNECTING"
+            ]
             if not active_before:
                 self._session_cu_committed = False
                 self._last_ccu_tick_at = None
@@ -904,13 +917,6 @@ class StudioManager:
 
             # Determine session name (preserve legacy 'openmesh' if already live for worker-1)
             session_name = WORKER_SESSION_NAMES[worker_id]
-            if worker_id == "worker-1":
-                try:
-                    if await self.cli.has_session(LEGACY_COLAB_SESSION_NAME) and not await self.cli.has_session(session_name):
-                        session_name = LEGACY_COLAB_SESSION_NAME
-                except ColabCLIError:
-                    pass
-
             self.db.update_worker(
                 worker_id,
                 session_name=session_name,
@@ -927,7 +933,13 @@ class StudioManager:
                 await self._refresh_ccu_usage()
                 self._check_budget_allows_work()
 
-                already_exists = await self.cli.has_session(session_name)
+                names = {session["name"] for session in await self.cli.list_sessions()}
+                if worker_id == "worker-1" and session_name not in names and LEGACY_COLAB_SESSION_NAME in names:
+                    session_name = LEGACY_COLAB_SESSION_NAME
+                    self.db.update_worker(worker_id, session_name=session_name)
+                already_exists = session_name in names
+                if worker_id in self._worker_stops:
+                    return self.db.get_worker(worker_id)
                 if not already_exists:
                     self.db.update_worker(
                         worker_id,
@@ -937,6 +949,8 @@ class StudioManager:
                     self._sync_aggregate_runtime()
                     self._broadcast_snapshot()
                     await self.cli.create_session(session_name, gpu)
+                if worker_id in self._worker_stops:
+                    return self.db.get_worker(worker_id)
 
                 now = time.time()
                 if self._last_ccu_tick_at is None:
@@ -956,7 +970,11 @@ class StudioManager:
                 self._broadcast_snapshot()
 
                 bundle_meta = await ensure_worker_bundle(self.paths, self.worker_payload_dir)
+                if worker_id in self._worker_stops:
+                    return self.db.get_worker(worker_id)
                 await self._bootstrap_remote_worker(bundle_meta, worker_id=worker_id, session_name=session_name)
+                if worker_id in self._worker_stops:
+                    return self.db.get_worker(worker_id)
 
                 now = time.time()
                 s = self.db.get_settings()
@@ -981,6 +999,8 @@ class StudioManager:
                 return updated
 
             except Exception as exc:
+                if worker_id in self._worker_stops:
+                    return self.db.get_worker(worker_id)
                 alloc_limited = isinstance(exc, ColabCLIError) and exc.allocation_limited or is_allocation_limit_error(exc)
                 if alloc_limited:
                     cooldown_until = time.time() + DEFAULT_ALLOCATION_COOLDOWN_SECONDS
@@ -991,9 +1011,6 @@ class StudioManager:
                         allocation_cooldown_until=cooldown_until,
                         status_detail=f"Colab GPU allocation limit reached; cooling down {DEFAULT_ALLOCATION_COOLDOWN_SECONDS}s.",
                         last_error=str(exc),
-                    )
-                    self.db.update_runtime(
-                        pool_notice=f"{worker_id} paused by Colab allocation limit (cooldown {DEFAULT_ALLOCATION_COOLDOWN_SECONDS}s); active workers unaffected."
                     )
                     self._sync_aggregate_runtime()
                     self._broadcast_snapshot()
@@ -1119,14 +1136,26 @@ class StudioManager:
             ram_total_mb=hw.get("ram_total_mb"),
         )
 
-    async def disconnect_worker(self, worker_id: str, *, reason: str = "Disconnected by user") -> dict[str, Any]:
+    async def disconnect_worker(self, worker_id: str, *, reason: str = "Disconnected by user", only_if_drained: bool = False) -> dict[str, Any]:
         self._validate_worker_id(worker_id)
+        # Recheck after any awaited health probe, stop, or pool lock acquisition.
+        if only_if_drained and self.db.count_queued_or_inflight():
+            return self.db.get_worker(worker_id)
+        task = self._worker_stops.get(worker_id)
+        if task is None:
+            task = asyncio.create_task(self._disconnect_worker(worker_id, reason))
+            self._worker_stops[worker_id] = task
+            task.add_done_callback(lambda _: self._worker_stops.pop(worker_id, None))
+            w = self.db.get_worker(worker_id)
+            self.db.update_worker(worker_id, status="DISCONNECTING", status_detail=f"Stopping {w['session_name']} ({reason})...")
+            self._sync_aggregate_runtime()
+            self._broadcast_snapshot()
+        return await asyncio.shield(task)
+
+    async def _disconnect_worker(self, worker_id: str, reason: str) -> dict[str, Any]:
         async with self._worker_locks[worker_id]:
             w = self.db.get_worker(worker_id)
             sess = w["session_name"]
-            self.db.update_worker(worker_id, status="DISCONNECTING", status_detail=f"Stopping {sess} ({reason})...")
-            self._sync_aggregate_runtime()
-            self._broadcast_snapshot()
 
             # Requeue or cancel active job cleanly if one is leased on this worker
             inflight = self.db.get_inflight_job_for_worker(worker_id)
@@ -1157,7 +1186,7 @@ class StudioManager:
             try:
                 if await self.cli.has_session(sess):
                     confirmed = await self.cli.stop_session_verified(sess, max_attempts=3)
-            except ColabCLIError as exc:
+            except Exception as exc:
                 self.db.update_worker(
                     worker_id,
                     status="FAILED",
@@ -1200,7 +1229,8 @@ class StudioManager:
 
             # Finalize pool CU only when the LAST active worker in the pool window disconnects
             remaining_active = [
-                x for x in self.db.list_workers() if x["status"] in ACTIVE_WORKER_STATUSES
+                x for x in self.db.list_workers()
+                if x["status"] in ACTIVE_WORKER_STATUSES or x["status"] == "DISCONNECTING"
             ]
             if not remaining_active:
                 self._finalize_session_cu()
@@ -1211,18 +1241,33 @@ class StudioManager:
 
     async def reconnect_worker(self, worker_id: str) -> dict[str, Any]:
         self._validate_worker_id(worker_id)
-        w = self.db.get_worker(worker_id)
-        sess = w["session_name"]
-        if not await self.cli.has_session(sess):
-            return await self.connect_worker(worker_id, w.get("gpu_type"))
+        async with self._worker_locks[worker_id]:
+            w = self.db.get_worker(worker_id)
+            if worker_id in self._worker_stops or self._runtime_lock.locked():
+                return w
+            sess = w["session_name"]
+            exists = await self.cli.has_session(sess)
+            if worker_id in self._worker_stops:
+                return self.db.get_worker(worker_id)
+            if exists:
+                return await self._reattach_worker(worker_id, sess)
+        return await self.connect_worker(worker_id, w.get("gpu_type"))
+
+    async def _reattach_worker(self, worker_id: str, sess: str) -> dict[str, Any]:
         self.db.update_worker(worker_id, status="RECONNECTING", status_detail=f"Re-attaching to {sess}...")
         self._sync_aggregate_runtime()
         self._broadcast_snapshot()
         await self._poll_remote_worker_health(worker_id)
         w_after = self.db.get_worker(worker_id)
+        if worker_id in self._worker_stops or w_after["status"] == "DISCONNECTED":
+            return w_after
         if w_after["worker_health"] != "HEALTHY":
             bundle_meta = await ensure_worker_bundle(self.paths, self.worker_payload_dir)
+            if worker_id in self._worker_stops:
+                return self.db.get_worker(worker_id)
             await self._bootstrap_remote_worker(bundle_meta, worker_id=worker_id, session_name=sess)
+        if worker_id in self._worker_stops:
+            return self.db.get_worker(worker_id)
         inflight = self.db.get_inflight_job_for_worker(worker_id)
         now = time.time()
         s = self.db.get_settings()
@@ -1234,6 +1279,7 @@ class StudioManager:
             last_heartbeat_at=now,
             idle_deadline_at=None if inflight else idle_deadline,
             status_detail=f"Reconnected ({sess})",
+            last_error=None,
         )
         self._sync_aggregate_runtime()
         self._broadcast_snapshot()
@@ -1274,7 +1320,7 @@ class StudioManager:
         # Propagate error if worker-1 itself failed to connect
         if isinstance(results[0], Exception):
             raise results[0]
-        if eff_mode == "adaptive" and self.db.count_queued_jobs() >= 2 and eff_target > 1:
+        if eff_mode == "adaptive" and results[0]["status"] == "ACTIVE_IDLE" and self.db.count_queued_jobs() >= 2 and eff_target > 1:
             await asyncio.gather(
                 *[
                     self.connect_worker(wid, gpu, graceful_on_limit=True)
@@ -1287,13 +1333,15 @@ class StudioManager:
             "workers": self.db.list_workers(),
         }
 
-    async def disconnect_all_workers(self, *, reason: str = "Disconnected by user") -> dict[str, Any]:
+    async def disconnect_all_workers(self, *, reason: str = "Disconnected by user", only_if_drained: bool = False) -> dict[str, Any]:
         async with self._runtime_lock:
             workers = self.db.list_workers()
             to_stop = [
                 w["worker_id"]
                 for w in workers
-                if w["status"] in ACTIVE_WORKER_STATUSES or w["status"] in ("FAILED", "ALLOCATION_LIMITED")
+                if w["status"] in ACTIVE_WORKER_STATUSES
+                or w["status"] in ("FAILED", "ALLOCATION_LIMITED", "DISCONNECTING")
+                or self._worker_locks[w["worker_id"]].locked()
             ]
             # Always check worker-1 if legacy tests expect stop_session_verified on runtime disconnect
             if not to_stop and self.db.get_runtime()["status"] in ACTIVE_WORKER_STATUSES:
@@ -1301,7 +1349,7 @@ class StudioManager:
                 to_stop = ["worker-1"]
             if to_stop:
                 results = await asyncio.gather(
-                    *[self.disconnect_worker(wid, reason=reason) for wid in to_stop],
+                    *[self.disconnect_worker(wid, reason=reason, only_if_drained=only_if_drained) for wid in to_stop],
                     return_exceptions=True,
                 )
                 for r in results:
@@ -3616,7 +3664,7 @@ class StudioManager:
             self._adaptive_idle_since[worker_id] = now
 
         if total_remaining == 0 and s.get("disconnect_on_queue_complete") and self._ran_job_since_connect:
-            await self.disconnect_all_workers(reason="Queue completed (auto-disconnect enabled)")
+            await self.disconnect_all_workers(reason="Queue completed (auto-disconnect enabled)", only_if_drained=True)
             return
 
         self._sync_aggregate_runtime()
@@ -3687,7 +3735,7 @@ class StudioManager:
                                 if since is None:
                                     self._adaptive_idle_since[wid] = now
                                 elif (now - since) >= DEFAULT_ADAPTIVE_SCALE_DOWN_SECONDS:
-                                    await self.disconnect_worker(wid, reason="Adaptive scale-down (queue drained)")
+                                    await self.disconnect_worker(wid, reason="Adaptive scale-down (queue drained)", only_if_drained=True)
 
                 # Per-worker idle timeout & independent health probes
                 for w in self.db.list_workers():
@@ -3699,6 +3747,7 @@ class StudioManager:
                         if not s["keep_gpu_warm"] and deadline is not None and now >= float(deadline):
                             await self.disconnect_worker(
                                 wid,
+                                only_if_drained=True,
                                 reason=f"Auto-disconnected after {int(s['idle_timeout_seconds']) // 60}m idle timeout",
                             )
                             continue
@@ -3714,11 +3763,18 @@ class StudioManager:
                 pass
 
     async def _poll_remote_worker_health(self, worker_id: str = "worker-1") -> None:
+        if worker_id in self._worker_stops:
+            return
         self._ensure_legacy_worker_mirror()
         w = self.db.get_worker(worker_id)
         sess = w["session_name"]
         try:
             alive = await self.cli.has_session(sess)
+            current = self.db.get_worker(worker_id)
+            if worker_id in self._worker_stops or any(
+                current[key] != w[key] for key in ("session_name", "status", "connected_at", "active_job_id")
+            ):
+                return
             if not alive:
                 self._worker_health_failures[worker_id] = 0
                 if worker_id == "worker-1":
@@ -3730,8 +3786,12 @@ class StudioManager:
                     active_job_id=None,
                     idle_deadline_at=None,
                     status_detail="Colab session ended remotely.",
+                    last_error=None,
                 )
-                remaining_active = [x for x in self.db.list_workers() if x["status"] in ACTIVE_WORKER_STATUSES]
+                remaining_active = [
+                    x for x in self.db.list_workers()
+                    if x["status"] in ACTIVE_WORKER_STATUSES or x["status"] == "DISCONNECTING"
+                ]
                 if not remaining_active:
                     self._finalize_session_cu()
                 self._sync_aggregate_runtime()
@@ -3749,6 +3809,8 @@ class StudioManager:
                 "        print('__OM_HEALTH_STDERR__:' + r.stderr.strip(), flush=True)\n"
             )
             out = await self.cli.exec_python(sess, cmd, timeout=25.0)
+            if worker_id in self._worker_stops or self.db.get_worker(worker_id)["status"] == "DISCONNECTED":
+                return
             payload: dict[str, Any] | None = None
             stderr_lines: list[str] = []
             for line in out.splitlines():
@@ -3793,6 +3855,8 @@ class StudioManager:
         extra_updates: dict[str, Any] | None = None,
         worker_id: str = "worker-1",
     ) -> None:
+        if worker_id in self._worker_stops:
+            return
         if worker_id == "worker-1":
             # Keep backward compatibility with tests that reset mgr._consecutive_health_failures = 0 directly
             if self._consecutive_health_failures == 0 and self._worker_health_failures[worker_id] > 0:

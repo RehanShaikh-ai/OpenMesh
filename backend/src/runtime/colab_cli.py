@@ -198,10 +198,7 @@ class ColabCLI:
             await self.run(["stop", "-s", session_name], timeout=60.0, check=False)
             await asyncio.sleep(1.5 * attempt)
             sessions = await self.list_sessions()
-            still_present = any(
-                s.get("name") == session_name or re.search(rf"\b{re.escape(session_name)}\b", s.get("raw", ""))
-                for s in sessions
-            )
+            still_present = any(s.get("name") == session_name for s in sessions)
             if not still_present:
                 return True
         return False

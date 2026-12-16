@@ -51,6 +51,9 @@ class FakeIssue220ColabCLI(ColabCLI):
     async def get_usage(self) -> UsageInfo:
         return UsageInfo(balance=82.5, burn_rate_per_hour=4.82, raw_text="Balance: 82.50 CU (4.82/hr)")
 
+    async def list_sessions(self) -> list[dict[str, str]]:
+        return [{"name": "openmesh", "raw": "[openmesh] endpoint"}] if self.session_active else []
+
     async def has_session(self, session_name: str) -> bool:
         return self.session_active
 
@@ -607,6 +610,9 @@ class _BudgetFakeColabCLI(ColabCLI):
             raw_text=f"Balance: {self.balance:.2f} CU ({self.burn_rate:.2f}/hr)",
         )
 
+    async def list_sessions(self) -> list[dict[str, str]]:
+        return [{"name": "openmesh", "raw": "[openmesh] endpoint"}] if self.session_active else []
+
     async def has_session(self, session_name: str) -> bool:
         return self.session_active
 
@@ -994,3 +1000,20 @@ async def test_idle_timeout_queue_completion_and_manual_disconnect_preserved(tmp
     assert rt_dc["status"] == "DISCONNECTED"
     assert rt_dc["status_detail"] == "Disconnected by user"
     assert fake_cli.stop_calls == 2
+
+@pytest.mark.asyncio
+async def test_stopping_legacy_session_keeps_numbered_workers(tmp_path, monkeypatch):
+    cli = ColabCLI(StudioPaths.from_env(tmp_path / "data"))
+    calls = []
+
+    async def run(args, **kwargs):
+        calls.append(args)
+        return 0, "", ""
+
+    async def remaining():
+        return [{"name": "openmesh-1", "raw": "[openmesh-1] endpoint | Hardware: L4"}]
+
+    monkeypatch.setattr(cli, "run", run)
+    monkeypatch.setattr(cli, "list_sessions", remaining)
+    assert await cli.stop_session_verified("openmesh")
+    assert calls == [["stop", "-s", "openmesh"]]

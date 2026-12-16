@@ -237,6 +237,8 @@ async def test_adaptive_mode_and_graceful_allocation_limit(
 
     await mgr.disconnect_all_workers()
     assert fake_cli.sessions == {}
+    assert mgr.db.get_runtime()["last_error"] is None
+    assert mgr.db.get_runtime()["pool_notice"] is None
 
     # Adaptive mode connects worker-1 initially, then scales up when >=2 jobs are queued
     fake_cli.fail_create_sessions.clear()
@@ -261,6 +263,41 @@ async def test_adaptive_mode_and_graceful_allocation_limit(
     assert all((mgr.db.get_job(jid) or {}).get("status") == "COMPLETED" for jid in jids)
     await mgr.disconnect_all_workers()
     assert fake_cli.sessions == {}
+
+
+@pytest.mark.asyncio
+async def test_stop_during_allocation_reports_stopping_before_provider_finishes(tmp_path, monkeypatch):
+    paths = StudioPaths.from_env(tmp_path / "data")
+    cli = _MultiWorkerFakeColabCLI(paths)
+    mgr = StudioManager(paths, Path(__file__).resolve().parent.parent / "worker_payload", cli=cli)
+    allocation_started = asyncio.Event()
+    finish_allocation = asyncio.Event()
+    create = cli.create_session
+
+    async def pending_create(session_name, gpu):
+        allocation_started.set()
+        await finish_allocation.wait()
+        return await create(session_name, gpu)
+
+    async def unexpected_bootstrap(*args, **kwargs):
+        pytest.fail("Stop requested during allocation; worker bootstrap must be skipped.")
+
+    monkeypatch.setattr(cli, "create_session", pending_create)
+    monkeypatch.setattr(mgr, "_bootstrap_remote_worker", unexpected_bootstrap)
+    connect = asyncio.create_task(mgr.connect_worker("worker-1", "L4"))
+    await asyncio.wait_for(allocation_started.wait(), timeout=2)
+    stop = asyncio.create_task(mgr.disconnect_worker("worker-1"))
+    try:
+        await asyncio.sleep(0)
+        assert mgr.db.get_worker("worker-1")["status"] == "DISCONNECTING"
+        assert mgr.db.get_runtime()["status"] == "DISCONNECTING"
+        assert not stop.done()
+    finally:
+        finish_allocation.set()
+        await asyncio.wait_for(asyncio.gather(connect, stop), timeout=2)
+    assert cli.stop_calls == ["openmesh-1"]
+    assert not cli.sessions
+    assert mgr.db.get_worker("worker-1")["status"] == "DISCONNECTED"
 
 
 @pytest.mark.asyncio
@@ -343,3 +380,44 @@ async def test_independent_worker_health_reconnect_and_startup_adoption(
 
     await mgr2.disconnect_all_workers()
     assert fake_cli.sessions == {}
+
+@pytest.mark.asyncio
+async def test_queue_arrival_during_pool_stop_lock_preserves_worker(tmp_path):
+    paths = StudioPaths.from_env(tmp_path / "data")
+    cli = _MultiWorkerFakeColabCLI(paths)
+    mgr = StudioManager(paths, Path(__file__).resolve().parent.parent / "worker_payload", cli=cli)
+    cli.sessions["openmesh-1"] = "L4"
+    mgr.db.update_worker("worker-1", status="ACTIVE_IDLE", worker_health="HEALTHY")
+    async with mgr._runtime_lock:
+        stop = asyncio.create_task(mgr.disconnect_all_workers(reason="Queue completed", only_if_drained=True))
+        await asyncio.sleep(0)
+        assert not stop.done()
+        await _create_and_enqueue_jobs(mgr, ["trellis2"])
+    await stop
+    assert not cli.stop_calls
+    assert mgr.db.get_worker("worker-1")["status"] == "ACTIVE_IDLE"
+
+
+@pytest.mark.asyncio
+async def test_legacy_worker_allocation_uses_one_inventory(tmp_path, monkeypatch):
+    paths = StudioPaths.from_env(tmp_path / "data")
+    cli = _MultiWorkerFakeColabCLI(paths)
+    mgr = StudioManager(paths, Path(__file__).resolve().parent.parent / "worker_payload", cli=cli)
+    cli.sessions["openmesh"] = "L4"
+    inventories = 0
+    list_sessions = cli.list_sessions
+
+    async def inventory():
+        nonlocal inventories
+        inventories += 1
+        return await list_sessions()
+
+    async def unexpected_probe(session_name):
+        pytest.fail(f"Redundant session probe for {session_name}")
+
+    monkeypatch.setattr(cli, "list_sessions", inventory)
+    monkeypatch.setattr(cli, "has_session", unexpected_probe)
+    worker = await mgr.connect_worker("worker-1", "L4")
+    assert worker["session_name"] == "openmesh"
+    assert inventories == 1
+    assert not cli.create_calls

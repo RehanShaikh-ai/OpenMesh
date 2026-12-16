@@ -14,6 +14,7 @@ interface Props {
   activeRunningJob: JobRecord | null;
   activeVariant: string;
   runtime: RuntimeState;
+  poolStopPending: boolean;
   activeWorkersCount: number;
   onSelectNav: (nav: TopNavId) => void;
   onSelectVariant: (variant: string) => void;
@@ -35,6 +36,7 @@ export const WorkspaceTopBar: React.FC<Props> = ({
   activeRunningJob,
   activeVariant,
   runtime,
+  poolStopPending,
   activeWorkersCount,
   onSelectNav,
   onSelectVariant,
@@ -61,7 +63,7 @@ export const WorkspaceTopBar: React.FC<Props> = ({
   }, [helpOpen]);
 
   const isTransitioning =
-    runtime.status === "ALLOCATING" ||
+    poolStopPending || runtime.status === "ALLOCATING" ||
     runtime.status === "BOOTSTRAPPING" ||
     runtime.status === "DISCONNECTING" ||
     runtime.status === "RECONNECTING";
@@ -76,7 +78,9 @@ export const WorkspaceTopBar: React.FC<Props> = ({
       : "is-off";
 
   const gpuSummary =
-    activeWorkersCount > 1
+    poolStopPending || runtime.status === "DISCONNECTING"
+      ? "Stopping"
+      : activeWorkersCount > 1
       ? `${activeWorkersCount} GPUs ${runtime.status === "ACTIVE_BUSY" ? "busy" : "ready"}`
       : runtime.status === "ACTIVE_IDLE"
       ? `${runtime.gpu_type} ready`

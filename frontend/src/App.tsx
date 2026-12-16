@@ -148,6 +148,7 @@ export const App: React.FC = () => {
   const [customGenPresets, setCustomGenPresets] = useState<GenerationPresetRecord[]>([]);
 
   const captureRenderRef = useRef<(() => void) | null>(null);
+  const [poolStopPending, setPoolStopPending] = useState(false);
   const saveLookTimerRef = useRef<number | null>(null);
   const saveTransformTimerRef = useRef<number | null>(null);
   const hydratingJobLookRef = useRef<boolean>(false);
@@ -843,6 +844,7 @@ export const App: React.FC = () => {
         activeRunningJob={activeRunningJob}
         activeVariant={activeVariant}
         runtime={data.runtime}
+        poolStopPending={poolStopPending}
         activeWorkersCount={activeWorkersCount}
         onSelectNav={handleSelectNav}
         onSelectVariant={setActiveVariant}
@@ -1039,6 +1041,8 @@ export const App: React.FC = () => {
               activeRunningJob={activeRunningJob}
               jobs={data.jobs}
               intermediateCache={data.intermediate_cache}
+              stoppingAll={poolStopPending}
+              onStoppingAllChange={setPoolStopPending}
               onOpenSettings={() => setActiveWorkspace("settings")}
               onRetryJob={(j) => void handleRetryJob(j)}
               onRefresh={refresh}
