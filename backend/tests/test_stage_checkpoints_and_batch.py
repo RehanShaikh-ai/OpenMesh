@@ -176,9 +176,31 @@ async def test_reprocess_restores_source_cache_on_another_worker(tmp_path: Path,
     mgr.db.update_worker("worker-2", status="ACTIVE_IDLE", session_name="openmesh-2")
     claimed = mgr.db.claim_next_queued_job_for_worker("worker-2", "openmesh-2", [])
     assert claimed and claimed["id"] == new["id"]
+    upload = cli.upload_file
+    exec_python = cli.exec_python
+    spec_upload_attempts = 0
+
+    async def upload_with_transient_failure(session_name: str, local_path: Path, remote_path: str, *, timeout: float = 900.0) -> TransferMetrics:
+        nonlocal spec_upload_attempts
+        if remote_path.endswith("/spec.json"):
+            spec_upload_attempts += 1
+            if spec_upload_attempts == 1:
+                if filename == "intermediates.pt":
+                    await upload(session_name, local_path, remote_path, timeout=timeout)
+                raise ColabCLIError("Transient spec upload timeout")
+        return await upload(session_name, local_path, remote_path, timeout=timeout)
+
+    async def verify_after_timeout(session_name: str, code: str, *, timeout: float = 300.0) -> str:
+        if filename == "intermediates.pt" and "__OM_CONTROL_FILE_VERIFIED__" in code:
+            return "__OM_CONTROL_FILE_VERIFIED__"
+        return await exec_python(session_name, code, timeout=timeout)
+
+    cli.upload_file = upload_with_transient_failure
+    cli.exec_python = verify_after_timeout
     await mgr._execute_or_resume_job("worker-2", claimed, is_resume=False)
 
     remote_dir = f"/content/openmesh/jobs/{new['id']}/checkpoints"
+    assert spec_upload_attempts == (1 if filename == "intermediates.pt" else 2)
     assert ("openmesh-2", f"{remote_dir}/{filename}") in cli.uploaded_files
     spec = cli.specs_by_session["openmesh-2"][0]
     assert spec["source_cache_dir"] == remote_dir

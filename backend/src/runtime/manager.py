@@ -3254,7 +3254,7 @@ class StudioManager:
                     "model": model_id,
                     "params": job["params"],
                     "checkpoints": ckpt_specs,
-                    "hf_token": self.hf.get_saved_token(),
+                    "hf_token": self.hf.get_saved_token() if ckpt_specs else None,
                     "remote_cutout_path": remote_cutout,
                     "extra_view_paths": extra_remote_views,
                     "workflow_mode": workflow_mode,
@@ -3268,22 +3268,38 @@ class StudioManager:
                     json.dump(spec_payload, tf)
                     tmp_spec_path = Path(tf.name)
                 try:
-                    await self.cli.upload_file(session_name, tmp_spec_path, remote_spec, timeout=30.0)
+                    supervisor = "/content/openmesh/openmesh_worker/supervisor"
+                    for local_file, remote_file in (
+                        (tmp_spec_path, remote_spec),
+                        (self.worker_payload_dir / "job_runner.py", f"{supervisor}/job_runner.py"),
+                        (self.worker_payload_dir / "workflow_builder.py", f"{supervisor}/workflow_builder.py"),
+                    ):
+                        for attempt in range(3):
+                            try:
+                                await self.cli.upload_file(session_name, local_file, remote_file, timeout=30.0)
+                                break
+                            except ColabCLIError:
+                                # The VM can receive the file while the CLI loses its transfer acknowledgement.
+                                digest = sha256_file(local_file)
+                                probe = (
+                                    "import hashlib, pathlib\n"
+                                    f"p = pathlib.Path({remote_file!r})\n"
+                                    f"if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == {digest!r}:\n"
+                                    "    print('__OM_CONTROL_FILE_VERIFIED__')\n"
+                                )
+                                try:
+                                    result = await self.cli.exec_python(session_name, probe, timeout=30.0)
+                                except ColabCLIError:
+                                    result = ""
+                                if "__OM_CONTROL_FILE_VERIFIED__" in result:
+                                    break
+                                if attempt == 2:
+                                    raise
+                                name = Path(remote_file).name
+                                self.db.append_job_event(job_id, "control_upload_retry", f"Retrying transfer of {name} before submitting the workflow.", level="WARN")
+                                await asyncio.sleep(2.0)
                 finally:
                     tmp_spec_path.unlink(missing_ok=True)
-
-                await self.cli.upload_file(
-                    session_name,
-                    self.worker_payload_dir / "job_runner.py",
-                    "/content/openmesh/openmesh_worker/supervisor/job_runner.py",
-                    timeout=30.0,
-                )
-                await self.cli.upload_file(
-                    session_name,
-                    self.worker_payload_dir / "workflow_builder.py",
-                    "/content/openmesh/openmesh_worker/supervisor/workflow_builder.py",
-                    timeout=30.0,
-                )
 
                 start_cmd = (
                     "import subprocess, sys\n"
