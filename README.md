@@ -109,8 +109,8 @@ The TRELLIS.2 locomotive also showed widespread openings with Hard Surface. Its 
 **Requirements.** Git, [Docker with Compose](https://docs.docker.com/compose/install/), a desktop browser with WebGL, internet access, and disk space for the image build, local cache and assets. Generation also requires a Google account with access to a Colab GPU runtime. Setup accepts an optional Hugging Face read token.
 
 ```sh
-git clone https://github.com/RehanShaikh-ai/OpenMeshv2.git
-cd OpenMeshv2
+git clone https://github.com/RehanShaikh-ai/OpenMesh.git
+cd OpenMesh
 docker compose up -d --build
 ```
 
