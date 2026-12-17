@@ -36,9 +36,9 @@ Compare the Water Works Bench cutout with its textured TRELLIS.2 master.
 
 ### Asset Library
 
-Browse the clock-tower plaza, rail station, and water works, including alternate runs of the same asset.
+Browse rendered GLB previews, group related versions, and inspect the local creation time and the recorded model, profile, and preset. Each card shows its master GLB size and the storage used by checkpoints owned by that job. Open a topology warning for the details recorded during validation.
 
-<p><a href="docs/media/library.webp"><img src="docs/media/library.webp" alt="Library gallery filtered to ready assets, with clock tower, station, and water works models" width="100%"></a></p>
+<p><img src="docs/media/water-works-library.webp" alt="Library thumbnail rendered from the Water Works Bench TRELLIS.2 master GLB" width="320"></p>
 
 ### LookDev and material inspection
 
@@ -60,16 +60,14 @@ Inspect the offline worker pool, budget guardrails, and completion events from t
 
 ### Mesh optimization and export
 
-Inspect cleanup settings and mesh telemetry, then open the master GLB and local simplification options. Studio reports the achieved face count for the saved Web / Mobile derivative.
-
-<p><a href="docs/media/mesh.webp"><img src="docs/media/mesh.webp" alt="Water Works Bench with Hard-Surface Cleanup parameters and verified mesh telemetry" width="100%"></a></p>
+The Water Works Bench master is available alongside its simplified Web / Mobile derivative. Studio reports the achieved face count for the derivative. Local primitive fitting is available in Mesh Cleanup and writes a separate GLB.
 
 <p><a href="docs/media/export.webp"><img src="docs/media/export.webp" alt="Export GLB dialog with Meshoptimizer settings, the master download, and the achieved face count for the saved Web / Mobile derivative" width="100%"></a></p>
 
 ## V1 scope
 
 - **Prepare.** Preserve transparent PNG alpha, remove backgrounds locally with BiRefNet on CPU, and review cutouts. Bring a single image, folder batch, or canonical views from a turnaround sheet.
-- **Generate.** Queue jobs on one to three Colab workers. Follow live stage progress and resume from locally saved, compatible checkpoints when available.
+- **Generate.** Queue jobs on one to three Colab workers with the Default or Organic profile. Follow live stage progress and resume from locally saved, compatible checkpoints when available.
 - **Inspect.** Browse the local Library, inspect PBR, Clay, Wireframe and texture maps, and make non-destructive appearance and orientation adjustments.
 - **Export.** Download the original master GLB or create a simplified derivative with 250k, 100k, or 50k face targets. [Export presets](backend/src/assets/export_presets.py)
 
@@ -93,13 +91,26 @@ The Water Works Bench TRELLIS.2 example was measured from its master GLB and Stu
 
 These are output measurements for the example above. V1 has no published comparative speed, compute cost, or quality benchmark.
 
+### Hard Surface topology regression
+
+**Under refinement — known topology issues.** V1 disables the Hard Surface profile for generation and cache re-bakes. Saved presets that select it show a warning. Choose Default or Organic to proceed. Historical masters remain available to inspect and export.
+
+Two Pixal3D locomotive re-bakes used the same verified Stage 4 cache, a 768 remesh grid, 4096 × 4096 textures, and a 1,000,000-face target. The saved GLB audits recorded these counts after welding seam vertices.
+
+| Surface profile | Master triangles | Open edges | Non-manifold edges |
+| --- | ---: | ---: | ---: |
+| Default | 999,892 | 0 | 34 |
+| Hard Surface | 1,191,500 | 389,524 | 144,133 |
+
+The TRELLIS.2 locomotive also showed widespread openings with Hard Surface. Its original Hard Surface master had 458,548 open edges. A Default re-bake from its saved Stage 4 cache had zero. These results document the regression on the saved locomotive runs.
+
 ## Quick start
 
 **Requirements.** Git, [Docker with Compose](https://docs.docker.com/compose/install/), a desktop browser with WebGL, internet access, and disk space for the image build, local cache and assets. Generation also requires a Google account with access to a Colab GPU runtime. Setup accepts an optional Hugging Face read token.
 
 ```sh
-git clone https://github.com/RehanShaikh-ai/OpenMesh.git
-cd OpenMesh
+git clone https://github.com/RehanShaikh-ai/OpenMeshv2.git
+cd OpenMeshv2
 docker compose up -d --build
 ```
 
