@@ -1,68 +1,37 @@
 <div align="center">
-  <h1><img src="docs/media/hero.webp" alt="OpenMesh Studio" width="100%"></h1>
+  <img src="docs/media/hero.webp" alt="OpenMesh Studio" width="100%">
+  <h1>OpenMesh Studio</h1>
   <p><strong>From reference image to textured 3D asset.</strong></p>
-  <p>A local-first workbench for game artists. Prepare references on your workstation, generate on Colab, and inspect and export GLBs back in the studio.</p>
-  <p>
-    <a href="#quick-start"><img src="https://img.shields.io/badge/Studio-V1-73c7b2?style=flat-square&amp;labelColor=18191b" alt="Studio V1"></a>
-    <a href="docker-compose.yml"><img src="https://img.shields.io/badge/Run_with-Docker_Compose-adcfc6?style=flat-square&amp;labelColor=18191b&amp;logo=docker&amp;logoColor=adcfc6" alt="Run with Docker Compose"></a>
-    <a href="#v1-scope"><img src="https://img.shields.io/badge/Export-glTF_2.0%20%2F%20GLB-f2bb8d?style=flat-square&amp;labelColor=18191b" alt="Export glTF 2.0 / GLB"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-73c7b2?style=flat-square&amp;labelColor=18191b" alt="Apache-2.0 for original OpenMesh code"></a>
-  </p>
-  <p>
-    <a href="#quick-start">Quick start</a> ·
-    <a href="#studio-in-action">Studio in action</a> ·
-    <a href="#models">Models</a> ·
-    <a href="#benchmarks">Benchmarks</a> ·
-    <a href="#architecture">Architecture</a> ·
-    <a href="#roadmap">Roadmap</a>
-  </p>
+  <p>A local-first workbench for game artists. Prepare references locally, generate on Colab, and inspect, refine, and export GLBs in Studio.</p>
+  <p><a href="#quick-start">Quick start</a> · <a href="#studio-in-action">Studio showcase</a> · <a href="#models">Models</a> · <a href="#architecture">Architecture</a></p>
 </div>
+
+[![Animated OpenMesh Studio launch trailer preview](docs/media/launch/preview.gif)](https://github.com/RehanShaikh-ai/OpenMesh/releases/download/studio-launch/openmesh-launch-silent.mp4)
+
+[Watch the silent launch trailer](https://github.com/RehanShaikh-ai/OpenMesh/releases/download/studio-launch/openmesh-launch-silent.mp4) · 57 seconds · 1080p, 60 fps · [Poster](docs/media/launch/poster.jpg)
 
 ## Studio in action
 
-<p><a href="docs/media/studio.webp"><img src="docs/media/studio.webp" alt="Rail station model in the full OpenMesh Studio workspace, with the Create workbench and Refine inspector open" width="100%"></a></p>
+[![OpenMesh Studio with the Water Works Bench loaded, showing the Create workbench, 3D viewport, and Refine inspector](docs/media/launch/studio.webp)](docs/media/launch/studio.webp)
 
-### Product tour
+### From reference to 3D
 
-[![Animated preview of the OpenMesh Studio product tour](docs/media/studio-preview.webp)](docs/media/studio-showcase.mp4)
+Each comparison pairs the source reference on the left with its corresponding master GLB in the Studio viewport on the right.
 
-[Watch the full product tour](docs/media/studio-showcase.mp4) · 38 seconds · silent
+| Steam locomotive · Pixal3D | Amethyst geode · Pixal3D |
+| --- | --- |
+| [![Steam locomotive source reference and textured Studio render](docs/media/launch/locomotive.webp)](docs/media/launch/locomotive.webp) | [![Amethyst geode source reference and textured Studio render](docs/media/launch/geode.webp)](docs/media/launch/geode.webp) |
+| **Water Works Bench · TRELLIS.2** | **Sci-fi energy reactor · Pixal3D** |
+| [![Industrial waterworks source reference and textured Studio render](docs/media/launch/waterworks.webp)](docs/media/launch/waterworks.webp) | [![Sci-fi reactor source reference and textured Studio render](docs/media/launch/reactor.webp)](docs/media/launch/reactor.webp) |
 
-### Reference to 3D
+### Inspect materials and topology
 
-Compare the Water Works Bench cutout with its textured TRELLIS.2 master.
+The same Water Works Bench master in PBR, Clay, and Wireframe. Studio also exposes individual texture maps and non-destructive appearance and orientation controls.
 
-<p><a href="docs/media/reference.webp"><img src="docs/media/reference.webp" alt="Water Works Bench reference image on the left and its textured TRELLIS.2 master on the right" width="100%"></a></p>
+[![Matched Water Works Bench viewport views, ordered PBR, Clay, and Wireframe](docs/media/launch/viewport-modes.webp)](docs/media/launch/viewport-modes.webp)
 
-### Asset Library
+The Library shows rendered GLB previews, related versions, recorded generation settings, and topology warnings. Compute provides worker controls, budget guardrails, and diagnostics. Mesh Cleanup can write a separate GLB using local primitive fitting, while Export reports achieved face counts for simplified derivatives.
 
-Browse rendered GLB previews, group related versions, and inspect the local creation time and the recorded model, profile, and preset. Each card shows its master GLB size and the storage used by checkpoints owned by that job. Open a topology warning for the details recorded during validation.
-
-<p><img src="docs/media/water-works-library.webp" alt="Library thumbnail rendered from the Water Works Bench TRELLIS.2 master GLB" width="320"></p>
-
-### LookDev and material inspection
-
-Inspect individual PBR maps alongside the rail station’s appearance controls and lighting rigs.
-
-<p><a href="docs/media/lookdev.webp"><img src="docs/media/lookdev.webp" alt="Rail station with the material Maps menu open beside LookDev scene balance and lighting controls" width="100%"></a></p>
-
-### Multiview setup
-
-Review the four canonical reference slots alongside the completed clock-tower plaza.
-
-<p><a href="docs/media/multiview.webp"><img src="docs/media/multiview.webp" alt="Create workbench with Front, Left, Back, and Right references staged beside the completed clock tower model" width="100%"></a></p>
-
-### Compute and diagnostics
-
-Inspect the offline worker pool, budget guardrails, and completion events from the saved multiview run.
-
-<p><a href="docs/media/compute.webp"><img src="docs/media/compute.webp" alt="Compute workspace with three disconnected workers, compute guardrails, and the expanded console showing saved completion events" width="100%"></a></p>
-
-### Mesh optimization and export
-
-The Water Works Bench master is available alongside its simplified Web / Mobile derivative. Studio reports the achieved face count for the derivative. Local primitive fitting is available in Mesh Cleanup and writes a separate GLB.
-
-<p><a href="docs/media/export.webp"><img src="docs/media/export.webp" alt="Export GLB dialog with Meshoptimizer settings, the master download, and the achieved face count for the saved Web / Mobile derivative" width="100%"></a></p>
 
 ## V1 scope
 
