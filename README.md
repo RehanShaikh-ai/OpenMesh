@@ -6,9 +6,9 @@
   <p><a href="#quick-start">Quick start</a> · <a href="#studio-in-action">Studio showcase</a> · <a href="#models">Models</a> · <a href="#architecture">Architecture</a></p>
 </div>
 
-[![Animated OpenMesh Studio launch trailer preview](docs/media/launch/preview.gif)](https://github.com/RehanShaikh-ai/OpenMesh/releases/download/studio-launch/openmesh-launch-silent.mp4)
+https://github.com/user-attachments/assets/d0ebc4d7-1aaf-4a88-bab1-414d61402886
 
-[Watch the silent launch trailer](https://github.com/RehanShaikh-ai/OpenMesh/releases/download/studio-launch/openmesh-launch-silent.mp4) · 57 seconds · 1080p, 60 fps · [Poster](docs/media/launch/poster.jpg)
+[Optional download: original silent trailer (1080p60, 165 MB)](https://github.com/RehanShaikh-ai/OpenMesh/releases/download/studio-launch/openmesh-launch-silent.mp4) · [Poster](docs/media/launch/poster.jpg)
 
 ## Studio in action
 
