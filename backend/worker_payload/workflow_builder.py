@@ -39,7 +39,7 @@ NODE_STAGE_LABELS: dict[str, str] = {
     "43": "Sampling 512 Base Geometry (Stage 2/4)",
     "43c": "Saving Stage 2 Shape Checkpoint",
     "44": "Upsampling O-Voxel Cascade (Token Budget Enforcement)",
-    "45": "Sampling 1536 High-Resolution Geometry (Stage 3/4)",
+    "45": "Sampling High-Resolution Geometry (Stage 3/4)",
     "45c": "Saving Stage 3 HR Geometry Checkpoint",
     "46": "Decoding High-Resolution O-Voxel Surface",
     "47": "Recording Raw Extracted Surface Telemetry",
@@ -47,15 +47,15 @@ NODE_STAGE_LABELS: dict[str, str] = {
     "51": "Sampling 3D PBR Material Volume (Stage 4/4)",
     "52": "Decoding Volumetric PBR Attributes",
     "55": "Caching Intermediate Geometry & Material Data",
-    "60": "Watertight Surface Remeshing",
+    "60": "Remeshing Surface",
     "61": "Recording Remeshed Surface Telemetry",
-    "62": "Decimating Master Mesh (1,000,000 Face Target)",
+    "62": "Decimating Master Mesh",
     "63": "Smoothing Vertex Normals",
-    "64": "Unwrapping 4096px UV Atlas",
-    "65": "Baking 4K Base Color, Roughness & Metallic Maps",
-    "65a": "Baking 4K Volumetric Alpha Channel",
-    "66": "Baking 4K High-to-Low Poly Normal Map",
-    "67": "Baking 4K Ambient Occlusion Map",
+    "64": "Unwrapping UV Atlas",
+    "65": "Baking Base Color, Roughness & Metallic Maps",
+    "65a": "Baking Volumetric Alpha Channel",
+    "66": "Baking High-to-Low Poly Normal Map",
+    "67": "Baking Ambient Occlusion Map",
     "68": "Binding PBR Textures to Master Mesh",
     "69": "Finalizing Tangents & Smooth Normals",
     "70": "Serializing Textured GLB Asset",
@@ -69,6 +69,20 @@ NODE_STAGE_LABELS: dict[str, str] = {
     "87": "Extracting Refined Surface Nets Mesh",
     "80c": "Loading Resumable Stage Checkpoint",
 }
+
+
+def workflow_stage_labels(graph: dict[str, dict[str, Any]]) -> dict[str, str]:
+    labels = dict(NODE_STAGE_LABELS)
+    if "62" in graph:
+        faces = graph["62"]["inputs"]["target_face_count"]
+        labels["62"] = f"{labels['62']} ({faces:,} Face Target)"
+    for node_id, key in (("64", "resolution"), ("65", "texture_size"), ("65a", "texture_size"),
+                         ("66", "resolution"), ("67", "resolution")):
+        if node_id in graph:
+            size = graph[node_id]["inputs"].get(key)
+            if size is not None:
+                labels[node_id] = f"{labels[node_id]} ({size}px)"
+    return labels
 
 
 GEOMETRY_PROFILES: dict[str, dict[str, Any]] = {

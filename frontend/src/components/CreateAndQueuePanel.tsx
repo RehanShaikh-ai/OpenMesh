@@ -24,6 +24,7 @@ import {
   ALL_MODELS,
   BUILTIN_GENERATION_PRESETS,
   isGenerationPresetModified,
+  profileDefaultsFor,
   sanitizeGenerationParams,
   validateGenerationPresetForModel,
 } from "../generation/presets";
@@ -371,7 +372,14 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
   const handleApproveAndQueue = async (job: JobRecord, alsoConnectL4 = false) => {
     setBusyJobId(job.id);
     try {
-      const nextP = { ...effectiveParams(), ...(job.params || {}) };
+      const nextP = effectiveParams();
+      const override = job.params?._geometry_profile_override;
+      if (override === "default" || override === "hard_surface" || override === "organic") {
+        Object.assign(nextP, profileDefaultsFor(override), {
+          geometry_profile: override,
+          _preset_modified: true,
+        });
+      }
       const effModel = job.model || model;
       const pp = buildAutoPostprocess();
       const mergedPp = { ...pp, ...(job.auto_postprocess || {}) };
@@ -753,9 +761,13 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               compact
               ariaLabel="Surface profile"
               value={(params.geometry_profile ?? "default") as GeometryProfile}
-              onChange={(prof) => setParams({ ...params, geometry_profile: prof })}
+              onChange={(prof) => {
+                if (prof !== params.geometry_profile) {
+                  setParams({ ...params, geometry_profile: prof, ...profileDefaultsFor(prof) });
+                }
+              }}
               options={[
-                { value: "default", label: "Balanced" },
+                { value: "default", label: "Default" },
                 { value: "hard_surface", label: "Hard Surface" },
                 { value: "organic", label: "Organic" },
               ]}
@@ -1422,7 +1434,10 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                               value={(j.params?.geometry_profile as GeometryProfile) || "default"}
                               onChange={(e) =>
                                 void handleOverrideChange(j.id, {
-                                  params: { geometry_profile: e.target.value as GeometryProfile },
+                                  params: {
+                                    geometry_profile: e.target.value as GeometryProfile,
+                                    ...profileDefaultsFor(e.target.value as GeometryProfile),
+                                  },
                                 })
                               }
                             >

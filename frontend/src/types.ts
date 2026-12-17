@@ -437,7 +437,7 @@ export interface JobRecord {
   model: ModelId;
   bg_mode: BgMode;
   cutout_reason: string | null;
-  params: Partial<GenerationParams>;
+  params: Partial<GenerationParams> & { _geometry_profile_override?: GeometryProfile };
   source_filename: string;
   display_name?: string | null;
   is_favorite?: boolean;

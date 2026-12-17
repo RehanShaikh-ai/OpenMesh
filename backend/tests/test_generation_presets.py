@@ -9,6 +9,29 @@ from src.db import StudioDB
 from src.main import create_app
 
 
+def test_balanced_trellis_approval_persists_current_settings(tmp_path: Path) -> None:
+    paths = StudioPaths.from_env(root_override=tmp_path)
+    app = create_app(paths)
+    cutout = tmp_path / "cutout.png"
+    cutout.touch()
+    with TestClient(app) as client:
+        db = app.state.manager.db
+        db.create_job(
+            job_id="train", status="AWAITING_CUTOUT_APPROVAL", model="trellis2", bg_mode="auto",
+            params={"_preset_id": "architectural", "geometry_profile": "hard_surface", "crease_angle": 40,
+                    "uv_padding": 4, "_multiview_excluded": ["left"]},
+            source_filename="train.png", source_image_path=str(cutout), cutout_image_path=str(cutout),
+        )
+        balanced = {
+            "_preset_id": "balanced", "_preset_name": "Balanced", "_preset_modified": False,
+            "resolution": 1280, "texture_size": 2048, "target_faces": 500_000,
+            "geometry_profile": "default", "crease_angle": 180, "uv_padding": 1,
+        }
+        response = client.post("/api/jobs/train/enqueue", json={"model": "trellis2", "params": balanced})
+        assert response.status_code == 200, response.text
+        assert db.get_job("train")["params"] == {**balanced, "_multiview_excluded": ["left"]}
+
+
 def test_db_generation_presets_crud_and_default_clearing(tmp_path: Path) -> None:
     db = StudioDB(tmp_path / "studio.sqlite3")
     preset = db.upsert_generation_preset(

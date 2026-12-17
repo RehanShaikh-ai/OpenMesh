@@ -1861,6 +1861,9 @@ class StudioManager:
                     raise ValueError(f"Quantized model setting '{v}' is forbidden.")
             merged = dict(job.get("params") or {})
             merged.update(params)
+            if "geometry_profile" in params:
+                merged["_geometry_profile_override"] = params["geometry_profile"]
+                merged["_preset_modified"] = True
             updates["params"] = merged
         if auto_postprocess is not None:
             merged_pp = dict(job.get("auto_postprocess") or {})
@@ -1896,6 +1899,11 @@ class StudioManager:
                 eff_params = dict(job.get("params") or {})
                 if shared_params:
                     eff_params.update(shared_params)
+                    saved = job.get("params") or {}
+                    if saved.get("_geometry_profile_override"):
+                        for key in ("geometry_profile", "crease_angle", "uv_segmenter", "uv_padding"):
+                            eff_params[key] = saved.get(key)
+                        eff_params["_preset_modified"] = True
                 if ov.get("params"):
                     eff_params.update(ov["params"])
             eff_pp: dict[str, Any] | None = None

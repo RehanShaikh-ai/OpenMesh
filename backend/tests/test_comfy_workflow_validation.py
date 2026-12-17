@@ -19,6 +19,7 @@ from workflow_builder import (  # noqa: E402
     build_comfy_workflow,
     build_direct3d_refine_workflow,
     build_reprocess_workflow,
+    workflow_stage_labels,
 )
 
 
@@ -130,6 +131,24 @@ def test_worker_bundle_and_comfy_v048_node_schemas(tmp_path: Path) -> None:
 
     with patch.object(folder_paths, "get_filename_list", side_effect=_mock_get_filename_list):
         workflows_to_validate: list[tuple[str, dict, str]] = []
+        balanced = build_comfy_workflow(
+            model_id="trellis2",
+            input_image_name="sample.png",
+            output_prefix="3d/balanced",
+            telemetry_path="/tmp/telemetry.json",
+            params={"resolution": 1280, "remesh_resolution": 640, "target_faces": 500_000, "texture_size": 2048,
+                    "geometry_profile": "default", "crease_angle": 180, "uv_padding": 1, "_preset_id": "balanced"},
+            object_info=fake_object_info,
+        )
+        assert balanced["60"]["inputs"]["resolution"] == 640
+        assert balanced["62"]["inputs"]["target_face_count"] == 500_000
+        assert balanced["63"]["inputs"]["crease_angle"] == 180
+        assert balanced["64"]["inputs"]["padding"] == 1
+        assert balanced["64"]["inputs"]["resolution"] == 2048
+        labels = workflow_stage_labels(balanced)
+        assert labels["62"] == "Decimating Master Mesh (500,000 Face Target)"
+        assert labels["65"].endswith("(2048px)")
+        workflows_to_validate.append(("trellis2:balanced", balanced, "default"))
         for model_id in ("pixal3d", "pixal3d_multiview", "trellis2"):
             for obj_info in (None, fake_object_info):
                 for extra_params in (
