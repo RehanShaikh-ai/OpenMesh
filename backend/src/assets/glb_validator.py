@@ -313,12 +313,13 @@ def build_quality_audit(
         )
 
     checkpoint = worker_telemetry.get("diffusion_checkpoint") or ""
+    cached_only = bool(worker_telemetry.get("loaded_from_intermediate_cache") and not checkpoint)
     if "int8" in checkpoint.lower():
         warnings.append(f"Quantized checkpoint detected ({checkpoint})!")
 
     return {
-        "checkpoint": checkpoint,
-        "precision": "bf16" if "bf16" in checkpoint.lower() else "native",
+        "checkpoint": "Stage 4 intermediates" if cached_only else checkpoint,
+        "precision": "cached" if cached_only else ("bf16" if "bf16" in checkpoint.lower() else "native"),
         "requested_resolution": req_res,
         "effective_resolution": eff_res,
         "resolution_reduced": bool(eff_res is not None and eff_res < req_res),
@@ -340,7 +341,9 @@ def build_quality_audit(
         ),
         "alpha_mode": glb_report.alpha_mode,
         "has_alpha_texture": glb_report.has_alpha_texture,
-        "geometry_profile": str(requested_params.get("geometry_profile") or "default"),
+        "requested_geometry_profile": str(requested_params.get("geometry_profile") or "default"),
+        "geometry_profile": str(worker_telemetry.get("geometry_profile") or requested_params.get("geometry_profile") or "default"),
+        "postprocess_settings": worker_telemetry.get("postprocess_settings"),
         "mesh_metrics": mesh_metrics,
         "quality_warnings": warnings,
     }

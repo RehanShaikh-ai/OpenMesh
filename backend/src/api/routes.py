@@ -81,7 +81,7 @@ async def get_bootstrap_state(mgr: StudioManager = Depends(get_manager)) -> dict
         "workers": mgr.db.list_workers(),
         "intermediate_cache": mgr.intermediate_cache.get_cache_summary(),
         "settings": mgr.db.get_settings(),
-        "jobs": mgr.db.list_jobs(limit=250),
+        "jobs": [mgr.with_cache_availability(job) for job in mgr.db.list_jobs(limit=250)],
         "collections": mgr.db.list_collections(),
         "custom_look_presets": mgr.db.list_look_presets(),
         "custom_generation_presets": mgr.db.list_generation_presets(),
@@ -524,7 +524,7 @@ async def cleanup_intermediate_cache(
     mgr: StudioManager = Depends(get_manager),
 ) -> dict[str, Any]:
     s = mgr.db.get_settings()
-    active_ids = {j["id"] for j in mgr.db.get_inflight_jobs()}
+    active_ids = mgr.cache_cleanup_protected_ids()
     try:
         res = mgr.intermediate_cache.cleanup_cache(
             mode=req.mode,
@@ -535,6 +535,7 @@ async def cleanup_intermediate_cache(
             keep_stage4_only=req.keep_stage4_only,
         )
         mgr._broadcast_snapshot()
+        mgr.broadcast_cache_cleanup(res["deleted_jobs"])
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -550,7 +551,7 @@ async def storage_cleanup(
     req: StorageCleanupRequest = Body(default_factory=StorageCleanupRequest),
     mgr: StudioManager = Depends(get_manager),
 ) -> dict[str, Any]:
-    active_ids = {j["id"] for j in mgr.db.get_inflight_jobs()}
+    active_ids = mgr.cache_cleanup_protected_ids()
     res = await asyncio.to_thread(
         cleanup_storage,
         mgr.paths,
@@ -560,6 +561,7 @@ async def storage_cleanup(
         intermediate_cache=mgr.intermediate_cache,
     )
     mgr._broadcast_snapshot()
+    mgr.broadcast_cache_cleanup(res["expired_intermediate_jobs"])
     return res
 
 

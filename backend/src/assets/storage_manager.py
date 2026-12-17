@@ -401,6 +401,7 @@ def cleanup_storage(
     active = active_job_ids if active_job_ids is not None else {j["id"] for j in db.get_inflight_jobs()}
     reclaimed_by_action: dict[str, int] = {}
     files_affected: dict[str, int] = {}
+    expired_intermediate_jobs: list[str] = []
 
     if "temp_exports" in actions:
         freed = 0
@@ -500,6 +501,7 @@ def cleanup_storage(
         )
         reclaimed_by_action["expired_intermediates"] = int(res.get("reclaimed_bytes", 0))
         files_affected["expired_intermediates"] = int(res.get("deleted_files", 0))
+        expired_intermediate_jobs = res["deleted_jobs"]
 
     total_reclaimed = sum(reclaimed_by_action.values())
     return {
@@ -507,5 +509,6 @@ def cleanup_storage(
         "reclaimed_bytes": total_reclaimed,
         "reclaimed_by_action": reclaimed_by_action,
         "files_affected": files_affected,
+        "expired_intermediate_jobs": expired_intermediate_jobs,
         "breakdown": get_storage_breakdown(paths, db),
     }

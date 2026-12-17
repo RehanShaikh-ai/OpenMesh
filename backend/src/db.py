@@ -752,6 +752,14 @@ class StudioDB:
             ).fetchone()
             return int(row["c"])
 
+    def pending_job_params(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT params_json FROM jobs
+                WHERE status IN ('QUEUED', 'PREPARING_MODELS', 'RUNNING', 'TRANSFERRING_GLB', 'VALIDATING')
+            """).fetchall()
+            return [json.loads(row["params_json"]) for row in rows]
+
     def update_job(self, job_id: str, **fields: Any) -> dict[str, Any]:
         mapping = {
             "params": "params_json",

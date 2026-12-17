@@ -431,6 +431,7 @@ export interface LibraryStorageSummary {
 }
 
 export interface JobRecord {
+  can_reprocess_from_cache?: boolean;
   id: string;
   queue_position: number;
   status: JobStatus;

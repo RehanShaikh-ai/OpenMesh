@@ -130,6 +130,7 @@ export const RefinePanel: React.FC<Props> = ({
   const qr = job.quality_report;
   const hardDeriv = job.derivatives?.refined_hard_surface;
   const canRefineMesh = job.status === "COMPLETED" && Boolean(job.master_glb_path);
+  const canReprocess = canRefineMesh && job.can_reprocess_from_cache === true;
 
   const handleRunHardSurface = async () => {
     setRefiningHardSurface(true);
@@ -334,21 +335,23 @@ export const RefinePanel: React.FC<Props> = ({
           <section className="inspector-section">
             <div className="section-heading">Re-bake from Cache</div>
             <p className="field-hint">
-              Re-extract the mesh with another surface profile when stage cache exists.
+              {canReprocess
+                ? "Rebuild the mesh and textures from the saved Stage 4 cache."
+                : "No usable Stage 4 cache is saved. Restore the source cache or select a version with a saved cache."}
             </p>
             <SegmentedControl<GeometryProfile>
               compact
               ariaLabel="Re-bake surface profile"
               value={(qr?.geometry_profile || "default") as GeometryProfile}
               onChange={(prof) => {
-                if (canRefineMesh && reprocessingProfile === null) {
+                if (canReprocess && reprocessingProfile === null) {
                   void handleReprocessProfile(prof);
                 }
               }}
               options={[
-                { value: "default", label: reprocessingProfile === "default" ? "Queuing…" : "Balanced", disabled: !canRefineMesh || reprocessingProfile !== null },
-                { value: "hard_surface", label: reprocessingProfile === "hard_surface" ? "Queuing…" : "Hard-Surface", disabled: !canRefineMesh || reprocessingProfile !== null },
-                { value: "organic", label: reprocessingProfile === "organic" ? "Queuing…" : "Organic", disabled: !canRefineMesh || reprocessingProfile !== null },
+                { value: "default", label: reprocessingProfile === "default" ? "Queuing…" : "Default", disabled: !canReprocess || reprocessingProfile !== null },
+                { value: "hard_surface", label: reprocessingProfile === "hard_surface" ? "Queuing…" : "Hard Surface", disabled: !canReprocess || reprocessingProfile !== null },
+                { value: "organic", label: reprocessingProfile === "organic" ? "Queuing…" : "Organic", disabled: !canReprocess || reprocessingProfile !== null },
               ]}
             />
           </section>

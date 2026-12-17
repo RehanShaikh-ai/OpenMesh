@@ -26,10 +26,11 @@ if str(SUPERVISOR_DIR) not in sys.path:
     sys.path.insert(0, str(SUPERVISOR_DIR))
 
 from workflow_builder import (  # noqa: E402
-    NODE_STAGE_LABELS,
     build_comfy_workflow,
     build_direct3d_refine_workflow,
     build_reprocess_workflow,
+    resolve_geometry_settings,
+    workflow_stage_labels,
 )
 
 
@@ -319,13 +320,15 @@ async def _run_job_async(job_file: Path) -> None:
     journal = EventJournal(job_dir)
 
     journal.save_state(status="RUNNING", pid=os.getpid(), job_id=job_id, model=model_id)
-    journal.emit("job_started", f"Starting {model_id.upper()} BF16 pipeline on remote worker", model=model_id)
-
     stop_hw = asyncio.Event()
     workflow_mode = str(spec.get("workflow_mode") or "generate")
     resume_from_stage = spec.get("resume_from_stage")
+    cache_only = workflow_mode == "reprocess" or resume_from_stage == "stage4_intermediates"
+    pipeline_label = "Stage 4 cache re-bake" if cache_only else "BF16 pipeline"
+    journal.emit("job_started", f"Starting {model_id.upper()} {pipeline_label}", model=model_id)
     checkpoint_compression = str(spec.get("checkpoint_compression") or "zstd")
-    cache_dir = str(spec.get("checkpoint_dir") or spec.get("source_cache_dir") or (job_dir / "checkpoints"))
+    cache_dir = str(spec.get("checkpoint_dir") or (job_dir / "checkpoints"))
+    source_cache_dir = str(spec.get("source_cache_dir") or cache_dir)
     Path(cache_dir).mkdir(parents=True, exist_ok=True)
     emitted_checkpoints: set[str] = set()
 
@@ -366,8 +369,14 @@ async def _run_job_async(job_file: Path) -> None:
     hw_task = asyncio.create_task(_hw_poller())
 
     try:
+        source_cache = spec.get("source_cache")
+        if source_cache:
+            cache_file = Path(source_cache_dir) / Path(source_cache["filename"]).name
+            if not cache_file.is_file() or await asyncio.to_thread(_sha256_file, cache_file) != source_cache["sha256"]:
+                raise RuntimeError("The restored Stage 4 cache is missing or failed its checksum on this worker. Retry to transfer it again.")
+
         # 1. Restore required BF16 checkpoints (skip when reprocessing/resuming purely from stage4)
-        if workflow_mode == "reprocess" or resume_from_stage == "stage4_intermediates":
+        if cache_only:
             ready_ckpts = []
         else:
             ready_ckpts = await _ensure_checkpoints_on_vm(checkpoints, hf_token, journal, cancel_flag)
@@ -397,22 +406,11 @@ async def _run_job_async(job_file: Path) -> None:
         else:
             unet_ckpt = "trellis_2_bf16.safetensors"
 
-        telemetry_path.write_text(
-            json.dumps(
-                {
-                    "diffusion_checkpoint": unet_ckpt,
-                    "model_id": model_id,
-                    "workflow_mode": workflow_mode,
-                    "geometry_profile": params.get("geometry_profile", "default"),
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-
-        if workflow_mode == "reprocess":
+        diffusion_checkpoint = unet_ckpt
+        if cache_only:
+            diffusion_checkpoint = ""
             prompt_graph = build_reprocess_workflow(
-                cache_dir=cache_dir,
+                cache_dir=source_cache_dir,
                 output_prefix=output_prefix,
                 telemetry_path=str(telemetry_path),
                 params=params,
@@ -420,7 +418,7 @@ async def _run_job_async(job_file: Path) -> None:
             )
         elif workflow_mode == "direct3d_refine":
             prompt_graph = build_direct3d_refine_workflow(
-                cache_dir=cache_dir,
+                cache_dir=source_cache_dir,
                 input_image_name=input_name,
                 output_prefix=output_prefix,
                 telemetry_path=str(telemetry_path),
@@ -429,6 +427,7 @@ async def _run_job_async(job_file: Path) -> None:
                 start_resolution=int(params.get("direct3d_start_resolution", 1024)),
                 upsample_1536=bool(params.get("direct3d_upsample_1536", False)),
             )
+            diffusion_checkpoint = prompt_graph["82"]["inputs"]["unet_name"]
         else:
             prompt_graph = build_comfy_workflow(
                 model_id=model_id,
@@ -444,6 +443,25 @@ async def _run_job_async(job_file: Path) -> None:
                 resume_from_stage=resume_from_stage,
             )
 
+        # Record what was submitted, including overrides and live schema-specific combo values.
+        postprocess_settings = {
+            name: {key: value for key, value in prompt_graph[node]["inputs"].items() if not isinstance(value, list)}
+            for name, node in (("remesh", "60"), ("decimate", "62"), ("normals", "63"), ("unwrap", "64"))
+            if node in prompt_graph
+        }
+        telemetry_path.write_text(
+            json.dumps({
+                "diffusion_checkpoint": diffusion_checkpoint,
+                "model_id": model_id,
+                "workflow_mode": workflow_mode,
+                "geometry_profile": resolve_geometry_settings(params)["geometry_profile"],
+                "postprocess_settings": postprocess_settings,
+                "source_cache_sha256": source_cache["sha256"] if source_cache else None,
+            }, indent=2),
+            encoding="utf-8",
+        )
+
+        stage_labels = workflow_stage_labels(prompt_graph)
         client_id = f"openmesh_{job_id}"
         state = journal.load_state()
         prompt_id = _resolve_prompt_id(spec, state)
@@ -528,13 +546,13 @@ async def _run_job_async(job_file: Path) -> None:
                         if node_id is None:
                             execution_done = True
                         else:
-                            stage_label = NODE_STAGE_LABELS.get(str(node_id), f"Executing Node #{node_id}")
+                            stage_label = stage_labels.get(str(node_id), f"Executing Node #{node_id}")
                             journal.emit("stage_changed", stage_label, node_id=str(node_id), stage=stage_label)
                     elif ev_type == "progress":
                         val = int(data.get("value", 0))
                         mx = int(data.get("max", 0))
                         node_id = str(data.get("node", ""))
-                        stage_label = NODE_STAGE_LABELS.get(node_id, "Sampling")
+                        stage_label = stage_labels.get(node_id, "Sampling")
                         journal.emit(
                             "sampler_progress",
                             f"{stage_label}: step {val}/{mx}",

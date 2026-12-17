@@ -16,7 +16,15 @@ from src.assets.alpha_material_fixer import repair_glb_transparency_file
 from src.assets.export_presets import EXPORT_PRESETS, generate_export_preset, look_config_to_refine_options
 from src.assets.glb_validator import GLBValidationError, build_quality_audit, validate_glb_file
 from src.assets.hard_surface_refiner import refine_hard_surface_glb
-from src.assets.intermediate_cache import IntermediateCacheManager, compute_params_hash
+from src.assets.intermediate_cache import (
+    INFERENCE_HASH_KEYS,
+    STAGE4,
+    STAGE4_FILENAMES,
+    IntermediateCacheManager,
+    compute_params_hash,
+    referenced_cache_job_id,
+    sha256_file,
+)
 from src.assets.material_refiner import refine_glb_materials
 from src.assets.mesh_metrics import compare_glb_metrics, compute_mesh_quality_metrics, topology_regression
 from src.assets.transform_processor import apply_transform_to_glb, detect_upright_orientation, get_glb_dimensions
@@ -223,7 +231,7 @@ class StudioManager:
     def _broadcast_job(self, job_id: str) -> None:
         job = self.db.get_job(job_id)
         if job:
-            self.events.publish("job_updated", {"job": job})
+            self.events.publish("job_updated", {"job": self.with_cache_availability(job)})
 
     def _ensure_legacy_worker_mirror(self) -> None:
         """If a caller/test mutated runtime_state directly without touching workers, mirror onto worker-1."""
@@ -2303,6 +2311,9 @@ class StudioManager:
         src_job = self.db.get_job(job_id)
         if not src_job:
             raise KeyError(f"Job not found: {job_id}")
+        if (src_job.get("params") or {}).get("_workflow_mode") in ("reprocess", "direct3d_refine"):
+            if not self._reprocess_cache(src_job):
+                raise ValueError("The source Stage 4 cache is unavailable. Restore it before retrying this re-bake.")
         src_img = Path(src_job["source_image_path"])
         if not src_img.exists():
             raise ValueError("Source reference image is missing on disk; cannot retry.")
@@ -2860,6 +2871,34 @@ class StudioManager:
         path_b = _resolve_glb(other_job_id or job_id, variant_b)
         return await asyncio.to_thread(compare_glb_metrics, path_a, path_b)
 
+    def _reprocess_cache(self, job: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        params = job.get("params") or {}
+        source_id = referenced_cache_job_id(params)
+        source = self.db.get_job(source_id) if source_id else job
+        if not source or source["model"] != job["model"] or source["status"] != "COMPLETED":
+            return None
+        entry = self.intermediate_cache.get_stage4(source)
+        expected = params.get("_source_cache_sha256")
+        if entry and (not expected or not entry.get("sha256") or entry["sha256"] == expected):
+            return source, entry
+        return None
+
+    def with_cache_availability(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {**job, "can_reprocess_from_cache": job["status"] == "COMPLETED" and self._reprocess_cache(job) is not None}
+
+    def cache_cleanup_protected_ids(self) -> set[str]:
+        active = self.db.get_inflight_jobs()
+        sources = {referenced_cache_job_id(p) for p in self.db.pending_job_params()}
+        syncing = {job_id for job_id, tasks in self._worker_sync_tasks.items() if tasks}
+        return {j["id"] for j in active} | (sources - {None}) | syncing
+
+    def broadcast_cache_cleanup(self, deleted_jobs: list[str]) -> None:
+        removed = set(deleted_jobs)
+        if removed:
+            for job in self.db.list_jobs(limit=250):
+                if job["id"] in removed or referenced_cache_job_id(job.get("params") or {}) in removed:
+                    self.events.publish("job_updated", {"job": self.with_cache_availability(job)})
+
     def reprocess_job_from_cache(self, source_job_id: str, params: dict[str, Any]) -> dict[str, Any]:
         """Queue a zero-inference reprocess/re-bake job using cached intermediates from source_job_id."""
         src = self.db.get_job(source_job_id)
@@ -2867,18 +2906,33 @@ class StudioManager:
             raise KeyError(f"Source job not found: {source_job_id}")
         if src["status"] != "COMPLETED":
             raise ValueError("Source job must be completed before cache-backed reprocessing.")
+        cache = self._reprocess_cache(src)
+        if not cache:
+            raise ValueError("No usable Stage 4 cache is saved for this asset. Restore the source job's cache or select a version with a saved cache.")
+        owner, entry = cache
+        cached_params = owner.get("params") or {}
+        if any(key in params and params[key] != cached_params.get(key) for key in INFERENCE_HASH_KEYS):
+            raise ValueError("A cache re-bake uses the original sampling settings. Change remesh or bake settings to reuse this cache.")
         for v in params.values():
             if isinstance(v, str) and any(p in v.lower() for p in FORBIDDEN_QUANTIZED_PATTERNS):
                 raise ValueError(f"Quantized model setting '{v}' is forbidden.")
 
         new_id = uuid.uuid4().hex[:12]
         merged_params = dict(src.get("params") or {})
+        if "geometry_profile" in params:
+            for key in ("remesh_sign_mode", "remesh_qef", "remesh_project_back", "remesh_smooth_iters", "remesh_fix_poles",
+                        "decimate_mode", "crease_angle", "uv_segmenter", "uv_padding"):
+                merged_params.pop(key, None)
+            merged_params["_preset_modified"] = True
         merged_params.update(params)
         wf_mode = str(params.get("_workflow_mode") or "reprocess")
         if wf_mode not in ("reprocess", "direct3d_refine"):
             wf_mode = "reprocess"
         merged_params["_workflow_mode"] = wf_mode
-        merged_params["_source_cache_dir"] = f"/content/openmesh/jobs/{source_job_id}/cache"
+        merged_params.pop("_source_cache_dir", None)
+        merged_params.pop("_geometry_profile_override", None)
+        merged_params["_source_cache_job_id"] = owner["id"]
+        merged_params["_source_cache_sha256"] = entry.get("sha256")
 
         created = self.db.create_job(
             job_id=new_id,
@@ -2889,12 +2943,16 @@ class StudioManager:
             source_filename=src["source_filename"],
             source_image_path=src["source_image_path"],
             cutout_image_path=src.get("cutout_image_path"),
+            display_name=src.get("display_name"),
+            collection_id=src.get("collection_id"),
+            asset_group_id=src.get("asset_group_id") or source_job_id,
+            parent_job_id=source_job_id,
         )
         self.db.update_job(
             new_id,
             approved_at=time.time(),
             stage="Queued (Cache Reprocess)",
-            stage_detail=f"Reprocessing geometry/UV/PBR from {source_job_id} cache without Stage 1-4 diffusion.",
+            stage_detail=f"Using the Stage 4 cache from {owner['id']} on the assigned worker.",
         )
         self.db.append_job_event(
             new_id,
@@ -2988,14 +3046,52 @@ class StudioManager:
         bucket.add(task)
         task.add_done_callback(bucket.discard)
 
-    async def _await_job_checkpoint_syncs(self, job_id: str, timeout: float = 120.0) -> None:
+    async def _await_job_checkpoint_syncs(self, job_id: str, timeout: float | None = None) -> None:
         tasks = list(self._worker_sync_tasks.get(job_id) or ())
-        if not tasks:
-            return
-        try:
-            await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout)
-        except asyncio.TimeoutError:
-            pass
+        if tasks:
+            await asyncio.wait(tasks, timeout=timeout)
+
+    async def _restore_reprocess_cache(self, job: dict[str, Any], session_name: str, remote_dir: str) -> dict[str, str]:
+        cache = self._reprocess_cache(job)
+        if not cache:
+            raise ValueError("The source Stage 4 cache is missing or incompatible. Restore it in Studio before retrying.")
+        source, entry = cache
+        path = Path(entry["local_path"])
+        digest = await asyncio.to_thread(sha256_file, path)
+        expected = (job.get("params") or {}).get("_source_cache_sha256") or entry.get("sha256")
+        if expected and digest != expected:
+            raise ValueError(f"The Stage 4 cache for {source['id']} failed its checksum. Restore a verified copy before retrying.")
+        remote_path = f"{remote_dir}/{path.name}"
+        reused = False
+        if source.get("worker_session_name") == session_name:
+            probe = (
+                "from pathlib import Path\nimport hashlib, os\n"
+                f"root = Path('/content/openmesh/jobs') / {source['id']!r}\n"
+                f"dest = Path({remote_path!r})\n"
+                f"for folder in ('checkpoints', 'cache'):\n"
+                f"    for name in {STAGE4_FILENAMES!r}:\n"
+                "        src = root / folder / name\n"
+                f"        if src.is_file() and src.stat().st_size == {path.stat().st_size}:\n"
+                "            with src.open('rb') as stream:\n"
+                f"                if hashlib.file_digest(stream, 'sha256').hexdigest() != {digest!r}:\n"
+                "                    continue\n"
+                "            if src.suffix != dest.suffix:\n                continue\n"
+                "            if dest.exists():\n                if not os.path.samefile(src, dest):\n                    continue\n"
+                "            else:\n                os.link(src, dest)\n"
+                "            print('__OM_CACHE_REUSED__'); break\n"
+                "    else:\n        continue\n"
+                "    break\n"
+            )
+            try:
+                reused = "__OM_CACHE_REUSED__" in await self.cli.exec_python(session_name, probe, timeout=60.0)
+            except ColabCLIError:
+                pass
+        if not reused:
+            await self.cli.upload_file(session_name, path, remote_path, timeout=600.0)
+        self.db.append_job_event(job["id"], "reprocess_cache_restored", f"Restored Stage 4 from {source['id']}", payload={
+            "source_job_id": source["id"], "sha256": digest, "reused_on_worker": reused,
+        })
+        return {"filename": path.name, "sha256": digest}
 
     async def _execute_or_resume_job(self, worker_id: str, job: dict[str, Any], *, is_resume: bool) -> None:
         job_id = job["id"]
@@ -3038,10 +3134,21 @@ class StudioManager:
         remote_spec = f"{remote_job_dir}/spec.json"
         remote_ckpt_dir = f"{remote_job_dir}/checkpoints"
         resume_stage: str | None = job.get("resume_stage")
+        workflow_mode = str((job.get("params") or {}).get("_workflow_mode") or "generate")
+        uses_source_cache = workflow_mode in ("reprocess", "direct3d_refine")
 
         try:
             if not is_resume:
                 prompt_id = str(uuid.uuid4())
+                if uses_source_cache:
+                    stage = "Restoring Source Stage 4 Cache"
+                    detail = f"Preparing cached mesh and materials on {worker_id} ({session_name})..."
+                elif resume_stage:
+                    stage = "Resuming From Local Checkpoint"
+                    detail = f"Preparing {resume_stage} checkpoint on {worker_id} ({session_name})..."
+                else:
+                    stage = "Uploading Approved Cutout"
+                    detail = f"Transferring RGBA cutout to {worker_id} ({session_name})..."
                 self.db.update_job(
                     job_id,
                     status="PREPARING_MODELS",
@@ -3049,12 +3156,8 @@ class StudioManager:
                     remote_prompt_id=prompt_id,
                     assigned_worker_id=worker_id,
                     worker_session_name=session_name,
-                    stage="Resuming From Local Checkpoint" if resume_stage else "Uploading Approved Cutout",
-                    stage_detail=(
-                        f"Preparing {resume_stage} checkpoint on {worker_id} ({session_name})..."
-                        if resume_stage
-                        else f"Transferring RGBA cutout to {worker_id} ({session_name})..."
-                    ),
+                    stage=stage,
+                    stage_detail=detail,
                 )
                 self._broadcast_job(job_id)
 
@@ -3070,7 +3173,10 @@ class StudioManager:
 
                 # If resuming from a local stage checkpoint, upload it to the target worker first
                 ckpt_upload_overhead_s = 0.0
-                if resume_stage:
+                source_cache = None
+                if uses_source_cache:
+                    source_cache = await self._restore_reprocess_cache(job, session_name, remote_ckpt_dir)
+                elif resume_stage:
                     ckpt_entry = self.intermediate_cache.get_best_resumable_stage(job, preferred_stage=resume_stage)
                     if ckpt_entry and Path(ckpt_entry["local_path"]).exists():
                         local_cp = Path(ckpt_entry["local_path"])
@@ -3090,9 +3196,8 @@ class StudioManager:
                             },
                         )
                     else:
-                        resume_stage = None
+                        raise ValueError(f"The local {resume_stage} checkpoint is unavailable. Restore the checkpoint before resuming.")
 
-                workflow_mode = str((job.get("params") or {}).get("_workflow_mode") or "generate")
                 extra_remote_views: dict[str, str] = {}
 
                 if workflow_mode != "reprocess" and resume_stage != "stage4_intermediates":
@@ -3153,7 +3258,8 @@ class StudioManager:
                     "remote_cutout_path": remote_cutout,
                     "extra_view_paths": extra_remote_views,
                     "workflow_mode": workflow_mode,
-                    "source_cache_dir": (job.get("params") or {}).get("_source_cache_dir"),
+                    "source_cache_dir": remote_ckpt_dir if uses_source_cache else None,
+                    "source_cache": source_cache,
                     "checkpoint_dir": remote_ckpt_dir,
                     "checkpoint_compression": str(s.get("intermediate_compression") or "zstd"),
                     "resume_from_stage": resume_stage,
@@ -3407,19 +3513,19 @@ class StudioManager:
 
             # Enforce configured intermediate cache retention/budget in background
             s_cur = self.db.get_settings()
-            active_ids = {j["id"] for j in self.db.get_inflight_jobs()}
-            await asyncio.to_thread(
+            cleanup = await asyncio.to_thread(
                 self.intermediate_cache.cleanup_cache,
                 mode="expired",
                 retention_days=int(s_cur.get("intermediate_retention_days", 14)),
                 max_cache_gb=float(s_cur.get("intermediate_max_cache_gb", 20.0)),
-                active_job_ids=active_ids,
+                active_job_ids=self.cache_cleanup_protected_ids(),
             )
+            self.broadcast_cache_cleanup(cleanup["deleted_jobs"])
 
         except Exception as exc:
             await self._await_job_checkpoint_syncs(job_id, timeout=10.0)
             cur_j = self.db.get_job(job_id) or job
-            best_cp = self.intermediate_cache.get_best_resumable_stage(cur_j)
+            best_cp = None if uses_source_cache else self.intermediate_cache.get_best_resumable_stage(cur_j)
             cur_metrics = dict(cur_j.get("metrics") or {})
             auto_resumes = int(cur_metrics.get("auto_resume_count") or 0)
             other_healthy = any(

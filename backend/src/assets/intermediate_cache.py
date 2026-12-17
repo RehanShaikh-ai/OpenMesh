@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -14,6 +16,20 @@ from src.config import CHECKPOINT_STAGES, StudioPaths
 from src.db import StudioDB
 
 STAGE_ORDER: dict[str, int] = {stage: idx for idx, stage in enumerate(CHECKPOINT_STAGES)}
+STAGE4 = "stage4_intermediates"
+STAGE4_FILENAMES = tuple(
+    f"{stem}{suffix}"
+    for stem in (STAGE4, "intermediates")
+    for suffix in (".pt.zst", ".pt.gz", ".pt")
+)
+
+
+def referenced_cache_job_id(params: dict[str, Any]) -> str | None:
+    source = params.get("_source_cache_job_id")
+    if isinstance(source, str) and re.fullmatch(r"[0-9a-f]{12}", source):
+        return source
+    legacy = re.fullmatch(r"/content/openmesh/jobs/([0-9a-f]{12})/(?:cache|checkpoints)/?", str(params.get("_source_cache_dir") or ""))
+    return legacy[1] if legacy else None
 
 INFERENCE_HASH_KEYS = (
     "resolution",
@@ -123,6 +139,7 @@ class IntermediateCacheManager:
         self.db = db
         self.root = paths.intermediates_cache_dir
         self.root.mkdir(parents=True, exist_ok=True)
+        self._manifest_lock = threading.Lock()
 
     def job_cache_dir(self, job_id: str) -> Path:
         d = self.root / job_id
@@ -197,10 +214,11 @@ class IntermediateCacheManager:
             "worker_id": worker_id,
             "synced_at": time.time(),
         }
-        self.db.update_job_checkpoint_manifest(job_id, stage, entry)
-        manifest = self._read_disk_manifest(job_id)
-        manifest[stage] = entry
-        self._write_disk_manifest(job_id, manifest)
+        with self._manifest_lock:
+            self.db.update_job_checkpoint_manifest(job_id, stage, entry)
+            manifest = self._read_disk_manifest(job_id)
+            manifest[stage] = entry
+            self._write_disk_manifest(job_id, manifest)
         return entry
 
     def get_best_resumable_stage(
@@ -209,16 +227,16 @@ class IntermediateCacheManager:
         *,
         preferred_stage: str | None = None,
     ) -> dict[str, Any] | None:
-        manifest = dict(job.get("checkpoint_manifest") or {})
-        if not manifest:
-            manifest = self._read_disk_manifest(job["id"])
-        if not manifest:
-            return None
+        manifest = self._read_disk_manifest(job["id"])
+        manifest.update(job.get("checkpoint_manifest") or {})
 
         cur_hash = compute_params_hash(job["model"], job.get("params"))
         candidates = [preferred_stage] if preferred_stage else list(reversed(CHECKPOINT_STAGES))
         for stage in candidates:
-            if not stage:
+            if stage == STAGE4:
+                entry = self.get_stage4(job, manifest=manifest)
+                if entry:
+                    return entry
                 continue
             entry = manifest.get(stage)
             if not isinstance(entry, dict):
@@ -229,13 +247,38 @@ class IntermediateCacheManager:
             p = Path(lp)
             if not p.exists() or p.stat().st_size <= 0:
                 continue
-            # Stage 4 intermediates are valid for direct mesh/material reprocessing regardless of sampler params
-            if stage != "stage4_intermediates":
-                if entry.get("model") and entry.get("model") != job["model"]:
-                    continue
-                if entry.get("params_hash") and entry.get("params_hash") != cur_hash:
-                    continue
+            if entry.get("model") and entry.get("model") != job["model"]:
+                continue
+            if entry.get("params_hash") and entry.get("params_hash") != cur_hash:
+                continue
             return entry
+        return None
+
+    def get_stage4(self, job: dict[str, Any], *, manifest: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        job_dir = self.root / job["id"]
+        if manifest is None:
+            manifest = self._read_disk_manifest(job["id"])
+            manifest.update(job.get("checkpoint_manifest") or {})
+        entry = manifest.get(STAGE4)
+        if isinstance(entry, dict):
+            filename = entry.get("filename") or Path(entry.get("local_path") or "").name
+            if filename not in STAGE4_FILENAMES or entry.get("model") not in (None, job["model"]):
+                return None
+            candidates = (filename,)
+        else:
+            entry = {}
+            candidates = STAGE4_FILENAMES
+        for filename in candidates:
+            path = job_dir / filename
+            try:
+                if not path.is_file():
+                    continue
+                size = path.stat().st_size
+                if not size or (entry.get("compressed_bytes") and size != entry["compressed_bytes"]):
+                    continue
+            except OSError:
+                continue
+            return {**entry, "stage": STAGE4, "local_path": str(path), "filename": filename}
         return None
 
     def get_cache_summary(self) -> dict[str, Any]:

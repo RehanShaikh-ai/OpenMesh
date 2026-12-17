@@ -837,7 +837,7 @@ class OpenMeshLoadIntermediateCache(IO.ComfyNode):
     def execute(cls, cache_dir: str, telemetry_path: str = ""):
         cache_file = _find_checkpoint_file(Path(cache_dir), ("stage4_intermediates", "intermediates"))
         if cache_file is None:
-            raise FileNotFoundError(f"Intermediate cache not found in {cache_dir}")
+            raise FileNotFoundError(f"No Stage 4 intermediate cache in {cache_dir}. Restore the source cache and retry the re-bake.")
         payload = _load_torch_payload(cache_file)
         m = payload["mesh"]
         mesh = Types.MESH(

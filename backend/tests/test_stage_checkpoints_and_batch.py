@@ -140,6 +140,64 @@ class _CheckpointResumeFakeColabCLI(ColabCLI):
         })
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filename", ["stage4_intermediates.pt.zst", "intermediates.pt"])
+async def test_reprocess_restores_source_cache_on_another_worker(tmp_path: Path, filename: str) -> None:
+    paths = StudioPaths.from_env(tmp_path)
+    payload = b"sample Stage 4 payload"
+    cli = _CheckpointResumeFakeColabCLI(paths, payload)
+    mgr = StudioManager(paths, Path(__file__).resolve().parents[1] / "worker_payload", cli=cli)
+    source_id = "0123456789ab"
+    src = mgr.db.create_job(
+        job_id=source_id, status="COMPLETED", model="trellis2", bg_mode="auto",
+        params={"geometry_profile": "hard_surface", "crease_angle": 40, "uv_padding": 4, "seed": 12},
+        source_filename="train.png", source_image_path=str(tmp_path / "train.png"),
+    )
+    mgr.db.update_job(source_id, worker_session_name="openmesh-1")
+    with pytest.raises(ValueError, match="Restore the source job's cache"):
+        mgr.reprocess_job_from_cache(source_id, {"geometry_profile": "default"})
+    assert mgr.with_cache_availability(src)["can_reprocess_from_cache"] is False
+    assert mgr.db.count_queued_or_inflight() == 0
+
+    cache_file = mgr.intermediate_cache.stage_file_path(source_id, filename)
+    cache_file.write_bytes(payload)
+    if filename.startswith("stage4_intermediates"):
+        mgr.intermediate_cache.verify_and_register_checkpoint(
+            source_id, "stage4_intermediates", cache_file, raw_bytes=len(payload), compressed_bytes=len(payload), compression="zstd",
+            sha256=cli.ckpt_sha, transfer_seconds=1, model="trellis2", params_hash=compute_params_hash("trellis2", src["params"]),
+        )
+    new = mgr.reprocess_job_from_cache(source_id, {"geometry_profile": "default"})
+    assert new["parent_job_id"] == source_id
+    assert new["params"]["seed"] == 12
+    assert new["params"]["geometry_profile"] == "default"
+    assert "crease_angle" not in new["params"] and "uv_padding" not in new["params"]
+    assert source_id in mgr.cache_cleanup_protected_ids()
+
+    mgr.db.update_worker("worker-2", status="ACTIVE_IDLE", session_name="openmesh-2")
+    claimed = mgr.db.claim_next_queued_job_for_worker("worker-2", "openmesh-2", [])
+    assert claimed and claimed["id"] == new["id"]
+    await mgr._execute_or_resume_job("worker-2", claimed, is_resume=False)
+
+    remote_dir = f"/content/openmesh/jobs/{new['id']}/checkpoints"
+    assert ("openmesh-2", f"{remote_dir}/{filename}") in cli.uploaded_files
+    spec = cli.specs_by_session["openmesh-2"][0]
+    assert spec["source_cache_dir"] == remote_dir
+    assert spec["source_cache"] == {"filename": filename, "sha256": cli.ckpt_sha}
+    assert spec["workflow_mode"] == "reprocess" and spec["checkpoints"] == []
+    assert not any(path.endswith("/cutout.png") for _, path in cli.uploaded_files)
+    completed = mgr.db.get_job(new["id"])
+    assert completed["status"] == "COMPLETED", completed["error_message"]
+    assert mgr.with_cache_availability(completed)["can_reprocess_from_cache"] is True
+    assert mgr.reprocess_job_from_cache(new["id"], {"geometry_profile": "organic"})["params"]["_source_cache_job_id"] == source_id
+
+    legacy = {**completed, "params": {"_source_cache_dir": f"/content/openmesh/jobs/{source_id}/cache"}}
+    assert mgr.with_cache_availability(legacy)["can_reprocess_from_cache"] is True
+    cache_file.unlink()
+    assert mgr.with_cache_availability(completed)["can_reprocess_from_cache"] is False
+    with pytest.raises(ValueError, match="cache is missing"):
+        await mgr._restore_reprocess_cache(completed, "openmesh-2", remote_dir)
+
+
 def test_compression_benchmark_and_cache_retention_cleanup(tmp_path: Path) -> None:
     paths = StudioPaths.from_env(tmp_path / "data")
     from src.db import StudioDB
