@@ -80,7 +80,12 @@ def test_asset_library_metadata_collections_and_active_protection(tmp_path: Path
         assert not (paths.assets_dir / "j_done").exists()
 
         # Storage summary & failed/cancelled cleanup
+        checkpoint_dir = paths.intermediates_cache_dir / "j_run"
+        checkpoint_dir.mkdir(parents=True)
+        (checkpoint_dir / "stage.bin").write_bytes(b"saved cache")
         st = client.get("/api/library/storage").json()
+        assert st["checkpoint_bytes"] == st["per_job_checkpoint_bytes"]["j_run"] == len(b"saved cache")
+        assert st["total_bytes"] == st["assets_bytes"] + st["uploads_bytes"] + st["checkpoint_bytes"]
         assert st["failed_cancelled_count"] == 2
         assert st["active_count"] == 2
         assert st["failed_cancelled_bytes"] > 0

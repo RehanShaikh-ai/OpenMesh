@@ -2266,12 +2266,15 @@ class StudioManager:
     def get_library_storage_summary(self) -> dict[str, Any]:
         jobs = self.db.list_jobs(limit=500)
         per_job_bytes: dict[str, int] = {}
+        per_job_checkpoint_bytes: dict[str, int] = {}
         failed_cancelled_count = 0
         failed_cancelled_bytes = 0
         active_count = 0
         for j in jobs:
             jid = j["id"]
-            b = self._job_storage_bytes(jid)
+            checkpoint_bytes = _dir_size_bytes(self.paths.intermediates_cache_dir / jid)
+            per_job_checkpoint_bytes[jid] = checkpoint_bytes
+            b = checkpoint_bytes + _dir_size_bytes(self.paths.assets_dir / jid) + _dir_size_bytes(self.paths.uploads_dir / jid)
             per_job_bytes[jid] = b
             if self.is_job_active(j):
                 active_count += 1
@@ -2281,15 +2284,18 @@ class StudioManager:
 
         assets_bytes = _dir_size_bytes(self.paths.assets_dir)
         uploads_bytes = _dir_size_bytes(self.paths.uploads_dir)
+        checkpoint_bytes = _dir_size_bytes(self.paths.intermediates_cache_dir)
         return {
-            "total_bytes": assets_bytes + uploads_bytes,
+            "total_bytes": assets_bytes + uploads_bytes + checkpoint_bytes,
             "assets_bytes": assets_bytes,
             "uploads_bytes": uploads_bytes,
+            "checkpoint_bytes": checkpoint_bytes,
             "job_count": len(jobs),
             "active_count": active_count,
             "failed_cancelled_count": failed_cancelled_count,
             "failed_cancelled_bytes": failed_cancelled_bytes,
             "per_job_bytes": per_job_bytes,
+            "per_job_checkpoint_bytes": per_job_checkpoint_bytes,
         }
 
     def cleanup_failed_cancelled_jobs(self) -> dict[str, Any]:

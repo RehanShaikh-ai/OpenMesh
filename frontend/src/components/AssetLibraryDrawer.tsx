@@ -27,8 +27,10 @@ import {
   X,
 } from "lucide-react";
 import { studioApi } from "../api";
+import { HARD_SURFACE_STATUS } from "../generation/presets";
 import type { CollectionRecord, CompareReport, JobRecord, LibraryStorageSummary } from "../types";
 import { formatAssetTitle } from "../utils/assetTitle";
+import { LibraryThumbnail } from "./LibraryThumbnail";
 
 interface Props {
   open: boolean;
@@ -58,6 +60,11 @@ const ACTIVE_STATUSES = new Set([
   "TRANSFERRING_GLB",
   "VALIDATING",
 ]);
+const FAILURE_STATUSES = new Set(["FAILED", "FAILED_OOM", "CANCELLED"]);
+const localDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+const localTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, timeZoneName: "short",
+});
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0\u00A0MB";
@@ -91,24 +98,18 @@ function getJobDisplayName(j: JobRecord): string {
   return formatAssetTitle(j);
 }
 
-function getJobSizeBytes(j: JobRecord, storage: LibraryStorageSummary | null): number {
-  const fromMap = storage?.per_job_bytes?.[j.id];
-  if (typeof fromMap === "number") return fromMap;
-  const masterBytes = j.metrics?.glb_report?.file_size_bytes || 0;
-  const derivBytes = Object.values(j.derivatives || {}).reduce((acc, d) => acc + (d?.size_bytes || 0), 0);
-  return masterBytes + derivBytes;
+function masterBytes(job: JobRecord): number {
+  return job.metrics?.glb_report?.file_size_bytes ?? 0;
 }
 
-function LibraryThumbnail({ src, alt }: { src: string; alt: string }) {
-  const [ready, setReady] = useState(false);
-  return (
-    <img
-      src={src}
-      alt={alt}
-      className={`lib-thumb checkerboard${ready ? " is-ready" : ""}`}
-      onLoad={() => setReady(true)}
-    />
-  );
+function getJobSizeBytes(job: JobRecord, storage: LibraryStorageSummary | null): number {
+  return storage?.per_job_bytes?.[job.id] ??
+    masterBytes(job) + Object.values(job.derivatives || {}).reduce((total, derivative) => total + (derivative.size_bytes || 0), 0);
+}
+
+function canRetry(job: JobRecord): boolean {
+  return (job.status === "COMPLETED" || FAILURE_STATUSES.has(job.status)) &&
+    job.params?.geometry_profile !== "hard_surface";
 }
 
 export const AssetLibraryDrawer: React.FC<Props> = ({
@@ -196,11 +197,12 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
     };
   }, [openMenuJobId]);
 
+  const jobStorageRevision = jobs.map((job) => `${job.id}:${job.status}:${JSON.stringify(job.checkpoint_manifest ?? {})}`).join("|");
   useEffect(() => {
     if (open) {
       void loadStorage();
     }
-  }, [open, jobs.length, loadStorage]);
+  }, [open, jobStorageRevision, loadStorage]);
 
   const collectionMap = useMemo(() => {
     const m = new Map<string, CollectionRecord>();
@@ -220,7 +222,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
         if (filter === "favorites" && (!j.is_favorite || isArchived)) return false;
         if (
           filter === "failed" &&
-          (!["FAILED", "FAILED_OOM", "CANCELLED"].includes(j.status) || isArchived)
+          (!FAILURE_STATUSES.has(j.status) || isArchived)
         ) {
           return false;
         }
@@ -250,10 +252,10 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
         const fb = b.quality_report?.final_glb_faces ?? 0;
         return fb - fa;
       }
-      return getJobSizeBytes(b, storage) - getJobSizeBytes(a, storage);
+      return masterBytes(b) - masterBytes(a);
     });
     return list;
-  }, [jobs, filter, collectionFilter, search, sortBy, storage]);
+  }, [jobs, filter, collectionFilter, search, sortBy]);
 
   const groupedEntries = useMemo(() => {
     if (!groupVersions) {
@@ -261,15 +263,12 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
     }
     const groups = new Map<string, JobRecord[]>();
     for (const j of filteredJobs) {
-      const gk = j.asset_group_id || j.source_filename || j.id;
+      const gk = j.asset_group_id || j.id;
       const arr = groups.get(gk);
       if (arr) arr.push(j);
       else groups.set(gk, [j]);
     }
-    return Array.from(groups.entries()).map(([key, versions]) => {
-      const sorted = [...versions].sort((a, b) => b.created_at - a.created_at);
-      return { key, lead: sorted[0], versions: sorted };
-    });
+    return Array.from(groups, ([key, versions]) => ({ key, lead: versions[0], versions }));
   }, [filteredJobs, groupVersions]);
 
   const selectedList = Object.keys(selectedIds).filter((id) => selectedIds[id]);
@@ -321,6 +320,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
   };
 
   const handleRetry = async (job: JobRecord) => {
+    if (!canRetry(job)) return;
     setBusy(true);
     try {
       const created = await studioApi.retryJob(job.id, false);
@@ -384,7 +384,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
     const sz = getJobSizeBytes(job, storage);
     setConfirmState({
       title: `Delete "${getJobDisplayName(job)}"?`,
-      detail: `Permanently removes the job record, reference uploads, and ${formatBytes(sz)} of GLB assets.`,
+      detail: `Permanently removes the job record and ${formatBytes(sz)} of local files.`,
       onConfirm: async () => {
         await studioApi.deleteJob(job.id);
         setSelectedIds((prev) => {
@@ -445,31 +445,39 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
     }
   };
 
-  const renderAssetRow = (j: JobRecord, siblingForCompare?: JobRecord, isVersionChild = false) => {
+  const renderAssetRow = (j: JobRecord, siblingForCompare?: JobRecord, versionsControl?: React.ReactNode, isVersionChild = false) => {
     const isActiveJob = ACTIVE_STATUSES.has(j.status);
-    const hasWarn = (j.quality_report?.quality_warnings.length ?? 0) > 0;
-    const isFailed = ["FAILED", "FAILED_OOM", "CANCELLED"].includes(j.status);
+    const isFailed = FAILURE_STATUSES.has(j.status);
+    const report = j.quality_report;
     const rawParams = (j.params || {}) as Record<string, unknown>;
-    const presetName = typeof rawParams._preset_name === "string" ? rawParams._preset_name : null;
-    const texSz = rawParams.texture_size ? `${Math.round(Number(rawParams.texture_size) / 1024)}K` : null;
-    const resVal =
-      j.quality_report?.effective_resolution ??
-      j.quality_report?.requested_resolution ??
-      rawParams.resolution;
+    const presetName = typeof rawParams._preset_name === "string" && rawParams._preset_name
+      ? rawParams._preset_name
+      : typeof rawParams._preset_id === "string" ? formatPresetLabel(rawParams._preset_id) : "Unrecorded";
+    const profile = report?.geometry_profile || j.params?.geometry_profile;
+    const warnings = [...(report?.quality_warnings ?? [])];
+    if (report?.mesh_metrics?.severely_perforated && !warnings.some((warning) => warning.includes("open edges"))) {
+      warnings.push(`Widespread openings (${report.mesh_metrics.boundary_edges.toLocaleString()} open edges).`);
+    }
+    if (profile === "hard_surface") warnings.push(`Hard Surface · ${HARD_SURFACE_STATUS}`);
+    const texture = report?.verified_textures?.find((map) => map.slot === "base_color");
+    const faces = report?.final_glb_faces ?? j.metrics?.glb_report?.face_count;
     const col = j.collection_id ? collectionMap.get(j.collection_id) : undefined;
-    const bytes = getJobSizeBytes(j, storage);
+    const bytes = masterBytes(j);
+    const checkpointBytes = storage?.per_job_checkpoint_bytes?.[j.id];
+    const created = new Date(j.created_at * 1000);
     const isSelected = Boolean(selectedIds[j.id]);
     const displayName = getJobDisplayName(j);
-    const thumbnailUrl = `/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}?t=${j.updated_at}`;
+    const referenceUrl = `/api/jobs/${j.id}/${j.cutout_image_path ? "cutout-image" : "source-image"}`;
+    const masterUrl = j.master_glb_path
+      ? `/api/jobs/${j.id}/glb?variant=master&v=${j.metrics?.glb_report?.sha256 || j.completed_at || j.created_at}`
+      : undefined;
 
     const isMenuOpen = openMenuJobId === j.id;
 
     return (
       <div
         key={j.id}
-        className={`lib-item ${viewMode === "grid" && !isVersionChild ? "is-grid" : "is-list"} ${
-          galleryMode ? "is-gallery-card" : ""
-        } ${selectedJobId === j.id ? "selected" : ""} ${isVersionChild ? "is-child" : ""}`}
+        className={`lib-item ${viewMode === "grid" && !isVersionChild ? "is-grid" : "is-list"} ${selectedJobId === j.id ? "selected" : ""}`}
       >
         <div className="lib-thumb-wrap">
           {bulkMode && (
@@ -491,7 +499,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             }}
             aria-label={`Open ${displayName} in 3D Stage`}
           >
-            <LibraryThumbnail key={thumbnailUrl} src={thumbnailUrl} alt={displayName} />
+            <LibraryThumbnail key={masterUrl ?? referenceUrl} masterUrl={masterUrl} referenceUrl={referenceUrl} />
           </button>
           <button
             type="button"
@@ -542,39 +550,37 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
               {isActiveJob ? (
                 <Loader2 size={13} className="spin text-accent" aria-hidden="true" />
               ) : j.status === "COMPLETED" ? (
-                hasWarn ? (
+                warnings.length ? (
                   <AlertTriangle size={13} className="text-warn" aria-hidden="true" />
                 ) : (
                   <CheckCircle2 size={13} className="text-ok" aria-hidden="true" />
                 )
-              ) : (
+              ) : isFailed ? (
                 <AlertTriangle size={13} className="text-err" aria-hidden="true" />
-              )}
+              ) : null}
             </span>
           </div>
 
-          <div className="mono-xs muted-text lib-meta-line">
-            <span>{formatModelLabel(j.model)}</span>
-            {" · "}
-            {j.status === "COMPLETED" && j.quality_report
-              ? `${(j.quality_report.final_glb_faces / 1000).toFixed(1)}k · ${resVal}${texSz ? ` · ${texSz}` : ""}`
-              : j.status.toLowerCase().replace(/_/g, " ")}
-            {bytes > 0 ? <span className="nowrap"> · {formatBytes(bytes)}</span> : ""}
-          </div>
+          <dl className="lib-card-facts">
+            <div><dt>Created</dt><dd><time dateTime={created.toISOString()}>{localDate.format(created)} <span>{localTime.format(created)}</span></time></dd></div>
+            <div><dt>Model</dt><dd>{formatModelLabel(j.model)}</dd></div>
+            <div><dt>Profile</dt><dd>{profile ? formatPresetLabel(profile) : "Unrecorded"}</dd></div>
+            <div className="lib-card-preset"><dt>Preset</dt><dd>{presetName}{rawParams._preset_modified ? " (edited)" : ""}</dd></div>
+            <div><dt>Triangles</dt><dd className="lib-card-number">{faces?.toLocaleString() ?? "—"}</dd></div>
+            <div><dt>Texture</dt><dd className="lib-card-number">{texture ? `${texture.width} × ${texture.height}` : "—"}</dd></div>
+            <div><dt>Master GLB</dt><dd className="lib-card-number">{bytes ? formatBytes(bytes) : "—"}</dd></div>
+            <div><dt>Checkpoints</dt><dd className="lib-card-number">{checkpointBytes === undefined ? "—" : formatBytes(checkpointBytes)}</dd></div>
+            {col && <div><dt>Collection</dt><dd>{col.name}</dd></div>}
+          </dl>
 
-          <div className="lib-sub-row">
-            <span className="muted-xs">
-              {presetName
-                ? `${formatPresetLabel(presetName)}${rawParams._preset_modified ? " (edited)" : ""} · `
-                : ""}
-              {new Date(j.created_at * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}
-            </span>
-            {col && (
-              <span className="lib-col-pill" style={{ borderColor: col.color }}>
-                <span className="lib-col-dot" style={{ background: col.color }} />
-                {col.name}
-              </span>
+          <div className="lib-card-status">
+            {warnings.length > 0 && (
+              <details className="lib-card-warning">
+                <summary>{report?.mesh_metrics?.severely_perforated ? "Mesh has widespread openings" : profile === "hard_surface" ? "Hard Surface topology warning" : "Quality warnings"}</summary>
+                <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+              </details>
             )}
+            {j.status !== "COMPLETED" && <span>{j.status.toLowerCase().replace(/_/g, " ")}</span>}
           </div>
 
           {/* Distilled Card Footer: 1-2 primary actions + single ⋯ overflow menu */}
@@ -613,7 +619,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                     <span>Details</span>
                   </button>
                 )}
-                <button
+                {isFailed && canRetry(j) && <button
                   type="button"
                   className="btn btn-ghost btn-xs"
                   disabled={busy}
@@ -621,10 +627,11 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                 >
                   <RotateCcw size={13} aria-hidden="true" />
                   <span>Retry</span>
-                </button>
+                </button>}
               </>
             )}
 
+            {versionsControl}
             <div className="lib-overflow-wrap">
               <button
                 type="button"
@@ -697,7 +704,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                     </>
                   )}
 
-                  <button
+                  {j.status === "COMPLETED" && canRetry(j) && <button
                     type="button"
                     role="menuitem"
                     className="menu-item"
@@ -709,7 +716,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                   >
                     <RotateCcw size={13} aria-hidden="true" />
                     <span>Re-run as New Version</span>
-                  </button>
+                  </button>}
 
                   {collections.length > 0 && (
                     <div className="menu-select-row">
@@ -883,7 +890,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             <option value="oldest">Oldest</option>
             <option value="name">Name</option>
             <option value="faces">Faces</option>
-            <option value="size">Size</option>
+            <option value="size">Master GLB size</option>
           </select>
 
           <button
@@ -1021,13 +1028,14 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
             {groupedEntries.map(({ key, lead, versions }) => {
               const hasVersions = groupVersions && versions.length > 1;
               const isExpanded = Boolean(expandedGroups[key]);
-              const prevSibling = versions.length > 1 ? versions[1] : undefined;
+              const sibling = versions.find((version) => version.id !== lead.id && version.status === "COMPLETED");
               return (
                 <div key={key} className="lib-group">
-                  {hasVersions && (
+                  {renderAssetRow(lead, sibling, hasVersions && (
                     <button
                       type="button"
                       className="lib-version-pill"
+                      aria-expanded={isExpanded}
                       onClick={() =>
                         setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
                       }
@@ -1035,12 +1043,11 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                       {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
                       <span>{versions.length} versions</span>
                     </button>
-                  )}
-                  {renderAssetRow(lead, prevSibling, false)}
+                  ))}
                   {hasVersions && isExpanded && (
                     <div className="lib-version-children">
-                      {versions.slice(1).map((v, idx) =>
-                        renderAssetRow(v, versions[idx + 2], true)
+                      {versions.slice(1).map((v) =>
+                        renderAssetRow(v, versions.find((version) => version.id !== v.id && version.status === "COMPLETED"), undefined, true)
                       )}
                     </div>
                   )}
@@ -1055,7 +1062,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
       <div className="lib-footer">
         <div className="row-between">
           <span className="mono-xs muted-text">
-            {storage ? `Storage: ${formatBytes(storage.total_bytes)}` : storageLoading ? "Measuring storage…" : "Storage: —"}
+            {storage ? `${formatBytes(storage.total_bytes)} total storage` : storageLoading ? "Measuring storage…" : "Storage unavailable"}
           </span>
           {storage && storage.failed_cancelled_count > 0 && (
             <button
@@ -1155,7 +1162,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
               >
                 Close
               </button>
-              <button
+              {canRetry(errorModalJob) && <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => {
@@ -1165,7 +1172,7 @@ export const AssetLibraryDrawer: React.FC<Props> = ({
                 }}
               >
                 <RotateCcw size={12} /> Retry as New Version
-              </button>
+              </button>}
             </div>
           </div>
         </div>

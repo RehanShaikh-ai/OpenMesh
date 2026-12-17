@@ -2245,7 +2245,7 @@ kbd {
 
 .lib-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr));
   gap: var(--space-3);
   align-items: start;
 }
@@ -2285,10 +2285,8 @@ kbd {
 }
 
 .lib-item.is-list .lib-thumb-wrap {
-  border-bottom: none;
   border: 1px solid var(--rule);
-  width: 64px;
-  height: 64px;
+  width: clamp(68px, 14vw, 140px);
   flex-shrink: 0;
 }
 
@@ -2301,21 +2299,23 @@ kbd {
   cursor: pointer;
 }
 
-.lib-item.is-grid .lib-thumb {
-  width: 100%;
+.lib-preview {
+  display: grid;
+  place-items: center;
   height: 156px;
-  object-fit: contain;
-  display: block;
+  color: var(--text-muted);
 }
 
-.lib-item.is-list .lib-thumb {
-  width: 62px;
-  height: 62px;
-  object-fit: contain;
-  display: block;
+.lib-item.is-list .lib-preview {
+  aspect-ratio: 1;
+  height: auto;
 }
 
 .lib-thumb {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
   opacity: 0;
 }
 
@@ -2371,6 +2371,76 @@ kbd {
   gap: 6px;
 }
 
+.lib-item.is-list .lib-meta {
+  padding: 0;
+}
+
+.lib-card-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+
+.lib-card-facts > div:first-child,
+.lib-card-preset {
+  grid-column: 1 / -1;
+}
+
+.lib-card-facts dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.lib-card-facts dd {
+  margin: 1px 0 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.lib-card-facts time {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+}
+
+.lib-card-facts time span,
+.lib-card-facts dd.lib-card-number {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-card-status {
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.lib-card-status > span {
+  text-transform: capitalize;
+}
+
+.lib-card-warning {
+  color: var(--color-accent-text);
+}
+
+.lib-card-warning summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.lib-card-warning ul {
+  margin: 0 0 var(--space-1);
+  padding-left: var(--space-4);
+}
+
+.lib-version-children {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
 .lib-title-btn {
   background: transparent;
   border: none;
@@ -2393,7 +2463,8 @@ kbd {
 .lib-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: var(--space-1);
   padding-top: var(--space-2);
   border-top: 1px solid var(--rule);
   margin-top: auto;
@@ -2428,6 +2499,7 @@ kbd {
 
 .lib-footer > .row-between {
   min-height: 28px;
+  flex-wrap: wrap;
 }
 
 /* ==========================================================================

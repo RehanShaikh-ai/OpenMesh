@@ -423,11 +423,13 @@ export interface LibraryStorageSummary {
   total_bytes: number;
   assets_bytes: number;
   uploads_bytes: number;
+  checkpoint_bytes: number;
   job_count: number;
   active_count: number;
   failed_cancelled_count: number;
   failed_cancelled_bytes: number;
   per_job_bytes: Record<string, number>;
+  per_job_checkpoint_bytes: Record<string, number>;
 }
 
 export interface JobRecord {
