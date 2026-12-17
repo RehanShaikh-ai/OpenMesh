@@ -81,6 +81,11 @@ ACTIVE_WORKER_STATUSES = (
 CLEANUP_JOB_STATUSES = ("FAILED", "FAILED_OOM", "CANCELLED")
 
 
+def _validate_generation_profile(params: dict[str, Any]) -> None:
+    if str(params.get("geometry_profile") or "").lower() == "hard_surface":
+        raise ValueError("Hard Surface: Under refinement — known topology issues. Choose Default or Organic.")
+
+
 def _dir_size_bytes(path: Path) -> int:
     if not path.exists():
         return 0
@@ -1468,6 +1473,7 @@ class StudioManager:
         auto_postprocess: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # Validate quality guardrails: never allow quantized parameters
+        _validate_generation_profile(params)
         for v in params.values():
             if isinstance(v, str) and any(p in v.lower() for p in FORBIDDEN_QUANTIZED_PATTERNS):
                 raise ValueError(f"Quantized model setting '{v}' is forbidden.")
@@ -1553,6 +1559,7 @@ class StudioManager:
         bg_mode: BgMode,
         params: dict[str, Any],
     ) -> dict[str, Any]:
+        _validate_generation_profile(params)
         for v in params.values():
             if isinstance(v, str) and any(p in v.lower() for p in FORBIDDEN_QUANTIZED_PATTERNS):
                 raise ValueError(f"Quantized model setting '{v}' is forbidden.")
@@ -1826,6 +1833,7 @@ class StudioManager:
 
         eff_model = updates.get("model", job["model"])
         eff_params = updates.get("params", job.get("params") or {})
+        _validate_generation_profile(eff_params)
         if eff_model == "pixal3d_multiview":
             mv_paths = eff_params.get("_multiview_paths") or {}
             excluded = set(eff_params.get("_multiview_excluded") or [])
@@ -1864,6 +1872,7 @@ class StudioManager:
         if model is not None:
             updates["model"] = model
         if params is not None:
+            _validate_generation_profile(params)
             for v in params.values():
                 if isinstance(v, str) and any(p in v.lower() for p in FORBIDDEN_QUANTIZED_PATTERNS):
                     raise ValueError(f"Quantized model setting '{v}' is forbidden.")
@@ -2311,7 +2320,9 @@ class StudioManager:
         src_job = self.db.get_job(job_id)
         if not src_job:
             raise KeyError(f"Job not found: {job_id}")
-        if (src_job.get("params") or {}).get("_workflow_mode") in ("reprocess", "direct3d_refine"):
+        params = dict(src_job.get("params") or {})
+        _validate_generation_profile(params)
+        if params.get("_workflow_mode") in ("reprocess", "direct3d_refine"):
             if not self._reprocess_cache(src_job):
                 raise ValueError("The source Stage 4 cache is unavailable. Restore it before retrying this re-bake.")
         src_img = Path(src_job["source_image_path"])
@@ -2324,7 +2335,6 @@ class StudioManager:
         new_src = new_upload_dir / src_img.name
         shutil.copy2(src_img, new_src)
 
-        params = dict(src_job.get("params") or {})
         new_mv_sources: dict[str, str] = {}
         for slot, sp_str in (params.get("_multiview_sources") or {}).items():
             sp = Path(sp_str)
@@ -2906,6 +2916,7 @@ class StudioManager:
             raise KeyError(f"Source job not found: {source_job_id}")
         if src["status"] != "COMPLETED":
             raise ValueError("Source job must be completed before cache-backed reprocessing.")
+        _validate_generation_profile({**(src.get("params") or {}), **params})
         cache = self._reprocess_cache(src)
         if not cache:
             raise ValueError("No usable Stage 4 cache is saved for this asset. Restore the source job's cache or select a version with a saved cache.")
@@ -3095,6 +3106,17 @@ class StudioManager:
 
     async def _execute_or_resume_job(self, worker_id: str, job: dict[str, Any], *, is_resume: bool) -> None:
         job_id = job["id"]
+        if not is_resume:
+            try:
+                _validate_generation_profile(job.get("params") or {})
+            except ValueError as exc:
+                self.db.release_job_lease(
+                    job_id, "FAILED", stage="Profile Unavailable",
+                    error_code="PROFILE_UNAVAILABLE", error_message=str(exc), recovery_actions=[],
+                )
+                self.db.append_job_event(job_id, "profile_unavailable", str(exc), level="WARN")
+                self._broadcast_job(job_id)
+                return
         model_id: ModelId = job["model"]
         worker = self.db.get_worker(worker_id)
         session_name = worker["session_name"]

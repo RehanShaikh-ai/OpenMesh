@@ -1438,6 +1438,10 @@ kbd {
   cursor: not-allowed;
 }
 
+.om-segment-btn:disabled::after {
+  opacity: 0;
+}
+
 /* DisclosureSection */
 .om-disclosure {
   border-top: 1px solid var(--rule);

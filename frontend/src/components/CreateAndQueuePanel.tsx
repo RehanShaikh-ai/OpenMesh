@@ -23,6 +23,8 @@ import { studioApi } from "../api";
 import {
   ALL_MODELS,
   BUILTIN_GENERATION_PRESETS,
+  HARD_SURFACE_STATUS,
+  HARD_SURFACE_WARNING,
   isGenerationPresetModified,
   profileDefaultsFor,
   sanitizeGenerationParams,
@@ -132,6 +134,8 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
     () => allPresets.find((p) => p.id === activeGenPresetId) || null,
     [allPresets, activeGenPresetId]
   );
+  const hardSurfaceSelected = params.geometry_profile === "hard_surface";
+  const unavailableReviewOverride = activeReviewJob?.params._geometry_profile_override === "hard_surface";
 
   const isModified = useMemo(
     () => isGenerationPresetModified(params, activePreset, randomSeed),
@@ -266,10 +270,10 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed.presets) ? parsed.presets : [parsed];
+      const list: unknown[] = Array.isArray(parsed) ? parsed : Array.isArray(parsed.presets) ? parsed.presets : [parsed];
       const normalized = list
-        .filter((item: unknown) => item && typeof item === "object")
-        .map((item: Record<string, unknown>) => ({
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+        .map((item) => ({
           name: String(item.name || "Imported Preset").slice(0, 80),
           description: String(item.description || "").slice(0, 240),
           compatible_models: Array.isArray(item.compatible_models)
@@ -282,6 +286,10 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
       const imported = await studioApi.importGenerationPresets(normalized);
       await onPresetsChanged();
       if (imported[0]) onSelectGenPreset(imported[0]);
+      const unavailable = normalized.filter((preset) => preset.params.geometry_profile === "hard_surface");
+      if (unavailable.length) {
+        onError(`Saved ${unavailable.map((preset) => preset.name).join(", ")}. ${HARD_SURFACE_WARNING}`);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -297,6 +305,12 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    if (hardSurfaceSelected) {
+      onError(HARD_SURFACE_WARNING);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (folderInputRef.current) folderInputRef.current.value = "";
+      return;
+    }
     if (model === "pixal3d_multiview") {
       setMvFiles((prev) => ({ ...prev, front: files[0] }));
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -338,6 +352,10 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
 
   const handleUploadMultiview = async () => {
     if (!mvFiles.front) return;
+    if (hardSurfaceSelected) {
+      onError(HARD_SURFACE_WARNING);
+      return;
+    }
     setUploading(true);
     try {
       const created = await studioApi.uploadMultiview(
@@ -374,7 +392,8 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
     try {
       const nextP = effectiveParams();
       const override = job.params?._geometry_profile_override;
-      if (override === "default" || override === "hard_surface" || override === "organic") {
+      if (override === "hard_surface" || hardSurfaceSelected) throw new Error(HARD_SURFACE_WARNING);
+      if (override === "default" || override === "organic") {
         Object.assign(nextP, profileDefaultsFor(override), {
           geometry_profile: override,
           _preset_modified: true,
@@ -402,11 +421,14 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
     if (waitingIds.length === 0) return;
     setUploading(true);
     try {
-      await studioApi.batchApproveJobs({
+      const result = await studioApi.batchApproveJobs({
         job_ids: waitingIds,
         shared_params: effectiveParams(),
         shared_auto_postprocess: buildAutoPostprocess(),
       });
+      if (result.skipped.length) {
+        onError(`Skipped ${result.skipped.length} job(s). ${[...new Set(result.skipped.map((job) => job.reason))].join(" ")}`);
+      }
       await onRefresh();
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
@@ -564,7 +586,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               />
 
               <StudioToggle
-                label="Auto hard-surface refine"
+                label="Auto-fit primitives locally"
                 checked={autoRefineHardSurface}
                 onChange={setAutoRefineHardSurface}
                 title="Run local planar cleanup when 3D generation completes"
@@ -691,12 +713,17 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                   {activeReviewJob.error_message && (
                     <div className="alert-error-sm">{activeReviewJob.error_message}</div>
                   )}
+                  {unavailableReviewOverride && (
+                    <p className="field-hint text-warn" role="alert">
+                      This job has a saved Hard Surface override. Choose Default or Organic in its Queue settings.
+                    </p>
+                  )}
 
                   <div className="approve-actions">
                     <button
                       type="button"
                       className="btn btn-primary btn-block"
-                      disabled={!activeReviewJob.cutout_image_path || busyJobId === activeReviewJob.id}
+                      disabled={!activeReviewJob.cutout_image_path || busyJobId === activeReviewJob.id || hardSurfaceSelected || unavailableReviewOverride}
                       onClick={() => void handleApproveAndQueue(activeReviewJob, false)}
                     >
                       {busyJobId === activeReviewJob.id ? (
@@ -713,7 +740,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                       <button
                         type="button"
                         className="btn btn-secondary btn-block"
-                        disabled={busyJobId === activeReviewJob.id}
+                        disabled={busyJobId === activeReviewJob.id || hardSurfaceSelected || unavailableReviewOverride}
                         onClick={() => void handleApproveAndQueue(activeReviewJob, true)}
                       >
                         <Play size={13} /> Approve, Connect L4 &amp; Run
@@ -768,11 +795,19 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
               }}
               options={[
                 { value: "default", label: "Default" },
-                { value: "hard_surface", label: "Hard Surface" },
+                { value: "hard_surface", label: "Hard Surface", disabled: true, title: HARD_SURFACE_STATUS },
                 { value: "organic", label: "Organic" },
               ]}
             />
           </div>
+          {hardSurfaceSelected ? (
+            <p className="field-hint text-warn" role="alert">
+              {activePreset ? `“${activePreset.name}” uses Hard Surface. ` : "These saved settings use Hard Surface. "}
+              {HARD_SURFACE_STATUS}. Choose Default or Organic.
+            </p>
+          ) : (
+            <p className="field-hint">Hard Surface · {HARD_SURFACE_STATUS}</p>
+          )}
 
           {runtime.status === "DISCONNECTED" && (
             <div className="offline-queue-notice">
@@ -812,16 +847,18 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                   >
                     <optgroup label="Built-in Presets">
                       {BUILTIN_GENERATION_PRESETS.map((p) => (
-                        <option key={p.id} value={p.id}>
+                        <option key={p.id} value={p.id} disabled={p.params.geometry_profile === "hard_surface"}>
                           {defaultGenPresetId === p.id ? `★ ${p.name}` : p.name}
+                          {p.params.geometry_profile === "hard_surface" && ` — ${HARD_SURFACE_STATUS}`}
                         </option>
                       ))}
                     </optgroup>
                     {customGenPresets.length > 0 && (
                       <optgroup label="Custom Presets">
                         {customGenPresets.map((p) => (
-                          <option key={p.id} value={p.id}>
+                          <option key={p.id} value={p.id} disabled={p.params.geometry_profile === "hard_surface"}>
                             {defaultGenPresetId === p.id ? `★ ${p.name}` : p.name}
+                            {p.params.geometry_profile === "hard_surface" && ` — ${HARD_SURFACE_STATUS}`}
                           </option>
                         ))}
                       </optgroup>
@@ -830,7 +867,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                   <button
                     type="button"
                     className={`icon-btn-xs ${activePreset && defaultGenPresetId === activePreset.id ? "is-fav-active" : ""}`}
-                    disabled={!activePreset || presetBusy}
+                    disabled={!activePreset || presetBusy || (activePreset.params.geometry_profile === "hard_surface" && defaultGenPresetId !== activePreset.id)}
                     title={
                       activePreset && defaultGenPresetId === activePreset.id
                         ? "Clear preferred default preset"
@@ -931,7 +968,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                     hidden
                     onChange={(e) => void handleImportPresetsJson(e.target.files?.[0])}
                   />
-                  {isModified && activePreset && (
+                  {isModified && activePreset && activePreset.params.geometry_profile !== "hard_surface" && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-xxs"
@@ -1311,7 +1348,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 onChange={(v) => setParams({ ...params, cache_intermediates: v })}
               />
 
-              {isModified && activePreset && (
+              {isModified && activePreset && activePreset.params.geometry_profile !== "hard_surface" && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
@@ -1334,7 +1371,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                 <button
                   type="button"
                   className="btn btn-primary btn-xs"
-                  disabled={uploading}
+                  disabled={uploading || hardSurfaceSelected}
                   onClick={() => void handleBulkApproveAll()}
                 >
                   <Play size={11} /> Approve All ({jobs.filter((j) => j.status === "AWAITING_CUTOUT_APPROVAL").length})
@@ -1442,7 +1479,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                               }
                             >
                               <option value="default">Default</option>
-                              <option value="hard_surface">Hard Surface</option>
+                              <option value="hard_surface" disabled>Hard Surface — {HARD_SURFACE_STATUS}</option>
                               <option value="organic">Organic</option>
                             </select>
                           </label>
@@ -1457,7 +1494,7 @@ export const CreateAndQueuePanel: React.FC<Props> = ({
                               })
                             }
                           />
-                          <span>Auto hard-surface refine</span>
+                          <span>Auto-fit primitives locally</span>
                         </label>
                       </div>
                     )}

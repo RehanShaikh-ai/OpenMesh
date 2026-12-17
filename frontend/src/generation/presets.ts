@@ -186,6 +186,9 @@ export const BUILTIN_GENERATION_PRESETS: GenerationPresetRecord[] = [
   },
 ];
 
+export const HARD_SURFACE_STATUS = "Under refinement — known topology issues";
+export const HARD_SURFACE_WARNING = `Hard Surface is under refinement due to known topology issues. Choose Default or Organic.`;
+
 export function profileDefaultsFor(profile: GeometryProfile = "default"): {
   crease_angle: number;
   uv_segmenter: "pec" | "adaptive";

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Box, Layers, Loader2 } from "lucide-react";
 import { studioApi } from "../api";
+import { HARD_SURFACE_STATUS } from "../generation/presets";
 import type { RenderMatchDriver } from "../lookdev/referenceMatch";
 import type {
   AssetLookProfile,
@@ -235,7 +236,7 @@ export const RefinePanel: React.FC<Props> = ({
       {subTab === "mesh" && (
         <div className="inspector-stack">
           <section className="inspector-section">
-            <div className="section-heading">Hard-Surface Cleanup</div>
+            <div className="section-heading">Local Primitive Fitting</div>
             <p className="field-hint">
               Runs locally on CPU to flatten planes and align sharp edges without GPU cost.
             </p>
@@ -254,7 +255,7 @@ export const RefinePanel: React.FC<Props> = ({
               ) : (
                 <>
                   <Layers size={14} aria-hidden="true" />
-                  <span>Run Hard-Surface Cleanup</span>
+                  <span>Fit Primitives Locally</span>
                 </>
               )}
             </button>
@@ -350,10 +351,11 @@ export const RefinePanel: React.FC<Props> = ({
               }}
               options={[
                 { value: "default", label: reprocessingProfile === "default" ? "Queuing…" : "Default", disabled: !canReprocess || reprocessingProfile !== null },
-                { value: "hard_surface", label: reprocessingProfile === "hard_surface" ? "Queuing…" : "Hard Surface", disabled: !canReprocess || reprocessingProfile !== null },
+                { value: "hard_surface", label: "Hard Surface", disabled: true, title: HARD_SURFACE_STATUS },
                 { value: "organic", label: reprocessingProfile === "organic" ? "Queuing…" : "Organic", disabled: !canReprocess || reprocessingProfile !== null },
               ]}
             />
+            <p className="field-hint">Hard Surface · {HARD_SURFACE_STATUS}</p>
           </section>
 
           {qr && (

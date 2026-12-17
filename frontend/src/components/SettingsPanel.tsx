@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { CheckCircle2, Compass, ExternalLink, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { studioApi } from "../api";
+import { HARD_SURFACE_STATUS } from "../generation/presets";
 import type {
   GenerationPresetRecord,
   GoogleAuthStatus,
@@ -339,11 +340,15 @@ export const SettingsPanel: React.FC<Props> = ({
               onChange={(e) => void handleUpdateSetting({ default_generation_preset_id: e.target.value })}
             >
               {generationPresets.map((p) => (
-                <option key={p.id} value={p.id}>
+                <option key={p.id} value={p.id} disabled={p.params.geometry_profile === "hard_surface"}>
                   {p.name}
+                  {p.params.geometry_profile === "hard_surface" && ` — ${HARD_SURFACE_STATUS}`}
                 </option>
               ))}
             </select>
+            {generationPresets.some((p) => p.id === settings.default_generation_preset_id && p.params.geometry_profile === "hard_surface") && (
+              <p className="field-hint text-warn">The saved default uses Hard Surface. Choose an available preset.</p>
+            )}
           </div>
 
           <StudioToggle

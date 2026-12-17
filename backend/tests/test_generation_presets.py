@@ -32,6 +32,47 @@ def test_balanced_trellis_approval_persists_current_settings(tmp_path: Path) -> 
         assert db.get_job("train")["params"] == {**balanced, "_multiview_excluded": ["left"]}
 
 
+def test_hard_surface_is_rejected_for_new_work_and_history_is_preserved(tmp_path: Path) -> None:
+    paths = StudioPaths.from_env(root_override=tmp_path)
+    app = create_app(paths)
+    cutout = tmp_path / "cutout.png"
+    cutout.write_bytes(b"reference")
+    historical_glb = tmp_path / "master.glb"
+    historical_glb.write_bytes(b"historical master")
+    hard_surface = {"geometry_profile": "hard_surface"}
+    with TestClient(app) as client:
+        db = app.state.manager.db
+        for job_id, status, params in (
+            ("waiting", "AWAITING_CUTOUT_APPROVAL", {**hard_surface, "_geometry_profile_override": "hard_surface"}),
+            ("history", "COMPLETED", hard_surface),
+        ):
+            db.create_job(job_id=job_id, status=status, model="pixal3d", bg_mode="auto", params=params,
+                          source_filename="cutout.png", source_image_path=str(cutout), cutout_image_path=str(cutout))
+        db.update_job("history", master_glb_path=str(historical_glb))
+        history = db.get_job("history")
+
+        for path, payload in (
+            ("/api/jobs/waiting/enqueue", {}),
+            ("/api/jobs/history/reprocess", {"params": {}}),
+            ("/api/jobs/history/retry", {"enqueue": False}),
+        ):
+            response = client.post(path, json=payload)
+            assert response.status_code == 400, response.text
+            assert "known topology issues" in response.json()["detail"]
+
+        response = client.patch("/api/jobs/waiting/overrides", json={"params": hard_surface})
+        assert response.status_code == 400
+        batch = client.post("/api/jobs/batch-approve", json={
+            "job_ids": ["waiting"], "shared_params": {"geometry_profile": "default"},
+        }).json()
+        assert batch["count"] == 0
+        assert "known topology issues" in batch["skipped"][0]["reason"]
+
+        assert db.get_job("history") == history
+        assert historical_glb.read_bytes() == b"historical master"
+        assert len(db.list_jobs()) == 2
+
+
 def test_db_generation_presets_crud_and_default_clearing(tmp_path: Path) -> None:
     db = StudioDB(tmp_path / "studio.sqlite3")
     preset = db.upsert_generation_preset(
