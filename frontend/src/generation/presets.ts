@@ -117,7 +117,7 @@ export const BUILTIN_GENERATION_PRESETS: GenerationPresetRecord[] = [
   {
     id: "architectural",
     name: "Architectural",
-    description: "Hard-surface profile, 40° creases, 96k token budget, crisp edges",
+    description: "Default geometry profile, 896 remesh grid, 96k token budget",
     builtin: true,
     compatible_models: [...ALL_MODELS],
     params: {
@@ -141,10 +141,8 @@ export const BUILTIN_GENERATION_PRESETS: GenerationPresetRecord[] = [
       strict_resolution: false,
       preserve_alpha: true,
       alpha_mode: "AUTO",
-      geometry_profile: "hard_surface",
-      crease_angle: 40,
-      uv_segmenter: "pec",
-      uv_padding: 4,
+      geometry_profile: "default",
+      ...profileDefaultsFor("default"),
       cache_intermediates: true,
       multiview_fov: 20.0,
     },

@@ -64,6 +64,8 @@ These are output measurements for the example above. V1 has no published compara
 
 **Under refinement — known topology issues.** V1 disables the Hard Surface profile for generation and cache re-bakes. Saved presets that select it show a warning. Choose Default or Organic to proceed. Historical masters remain available to inspect and export.
 
+The Architectural preset uses Default geometry with an 896 remesh grid and a 98,304-token budget.
+
 Two Pixal3D locomotive re-bakes used the same verified Stage 4 cache, a 768 remesh grid, 4096 × 4096 textures, and a 1,000,000-face target. The saved GLB audits recorded these counts after welding seam vertices.
 
 | Surface profile | Master triangles | Open edges | Non-manifold edges |
